@@ -91,7 +91,7 @@
               -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .sess .sm { font-size: 11px; color: var(--faint); margin-top: 2px; }
 
-  #main { flex: 1; overflow-y: auto; min-width: 0; scroll-behavior: smooth; }
+  #main { flex: 1; overflow-y: auto; min-width: 0; }
   .inner { max-width: 800px; margin: 0 auto; padding: 22px 26px 170px; }
 
   /* ---------- banner ---------- */
@@ -127,6 +127,10 @@
              margin: 4px 0 14px; user-select: none; }
   .tooldiv::before, .tooldiv::after { content: "···"; letter-spacing: 3px; margin: 0 8px;
                                       color: #2a3446; }
+  .mnote { color: var(--faint); font-size: 11px; margin: 2px 0 12px;
+           user-select: none; }
+  .mnote::before { content: "── "; color: #2a3446; }
+  .mnote::after { content: " ──"; color: #2a3446; }
   .sesshead { margin-bottom: 18px; }
   .sesshead h2 { font-size: 17px; line-height: 1.45; margin-bottom: 4px; }
   .sesshead .sub { font-size: 12.5px; color: var(--dim); }
@@ -384,6 +388,12 @@ function renderItems(root, rec) {
       root.appendChild(pre); holder = null;
       continue;
     }
+    if (it.t === "note") {   // e.g. "⚙ 3 tool calls" inside a merged turn
+      const d = document.createElement("div");
+      d.className = "mnote"; d.textContent = it.text;
+      root.appendChild(d); holder = null;
+      continue;
+    }
     if (it.nb || !holder) {
       holder = document.createElement("div");
       holder.className = "blk " + it.style;
@@ -523,7 +533,20 @@ async function showSession(dir, file) {
       label: recLabel(m),
     }));
   }
-  $("main").scrollTop = $("main").scrollHeight;   // newest at the bottom
+  scrollToBottom($("main"));   // newest at the bottom
+}
+
+function scrollToBottom(el) {
+  // content-visibility gives offscreen bubbles estimated heights, so the
+  // scrollHeight keeps growing as layout resolves — re-pin until it settles.
+  let last = -1, stable = 0, tries = 0;
+  const step = () => {
+    el.scrollTo({ top: el.scrollHeight, behavior: "instant" });
+    const h = el.scrollHeight;
+    if (h === last) stable++; else { stable = 0; last = h; }
+    if (stable < 4 && ++tries < 90) requestAnimationFrame(step);
+  };
+  step();
 }
 
 /* --------------------------- sidebar ------------------------------ */

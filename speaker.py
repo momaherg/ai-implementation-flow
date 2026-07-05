@@ -413,8 +413,12 @@ def list_sessions(d):
 
 
 def parse_session(d, stem):
-    """Full conversation of one session: user + assistant messages in order,
-    with tool-call runs collapsed into {'role':'tools','n':N} dividers."""
+    """Full conversation of one session, as alternating turns.
+
+    Everything Claude says between two of your prompts is merged into ONE
+    assistant block (one playable record, spoken without stopping); tool-call
+    runs inside a turn become small non-spoken notes within that block. Tool
+    runs with no text at all become standalone dividers."""
     path = d / (stem + ".jsonl")
     try:
         st = path.stat()
@@ -428,26 +432,47 @@ def parse_session(d, stem):
             return hit[1]
 
     msgs, title, first_user = [], "", ""
-    pend_tools = 0
-    cur = None   # merging assistant lines that share message.id
+    pend_tools = 0   # tool calls not yet attached to a text segment
+    turn = None      # merged assistant turn being built
+    cur = None       # current assistant API message (lines sharing message.id)
 
-    def flush_tools():
+    def flush_tools_divider():
         nonlocal pend_tools
         if pend_tools:
             msgs.append({"role": "tools", "n": pend_tools})
             pend_tools = 0
 
     def close_cur():
-        nonlocal cur, pend_tools
+        # fold the finished assistant message into the open turn
+        nonlocal cur, pend_tools, turn
         if not cur:
             return
         text = "\n\n".join(cur["texts"]).strip()
         if text:
-            flush_tools()
-            msgs.append({"role": "assistant", "id": cur["mid"],
-                         "ts": cur["ts"], "items": prepare(text)})
+            if turn is None:
+                turn = {"id": "turn-" + cur["mid"], "ts": cur["ts"],
+                        "items": [], "cid": 0}
+            if pend_tools:
+                turn["items"].append({
+                    "t": "note",
+                    "text": f"⚙ {pend_tools} tool call"
+                            + ("s" if pend_tools > 1 else "")})
+                pend_tools = 0
+            for it in prepare(text):
+                if it["t"] == "chunk":
+                    it["id"] = turn["cid"]
+                    turn["cid"] += 1
+                turn["items"].append(it)
         pend_tools += cur["tools"]
         cur = None
+
+    def close_turn():
+        nonlocal turn
+        close_cur()
+        if turn:
+            turn.pop("cid", None)
+            msgs.append({"role": "assistant", **turn})
+            turn = None
 
     try:
         with open(path, "rb") as f:
@@ -483,11 +508,12 @@ def parse_session(d, stem):
                                         if isinstance(b, dict)
                                         and b.get("type") == "tool_use")
                     continue
-                close_cur()   # any other line type ends the assistant group
+                close_cur()   # any other line type ends the assistant message
                 if t == "user":
                     text = _user_text(obj)
-                    if text:
-                        flush_tools()
+                    if text:              # a real prompt ends Claude's turn
+                        close_turn()
+                        flush_tools_divider()
                         if not first_user:
                             first_user = re.sub(r"\s+", " ", text)
                         msgs.append({"role": "user",
@@ -496,8 +522,8 @@ def parse_session(d, stem):
                                      "items": prepare(text)})
     except OSError:
         return None
-    close_cur()
-    flush_tools()
+    close_turn()
+    flush_tools_divider()
 
     payload = {"file": stem, "title": (title or first_user or stem)[:120],
                "mtime": st.st_mtime, "messages": msgs}
@@ -1104,6 +1130,16 @@ def log(msg):
     print(f"[speaker] {msg}", flush=True)
 
 
+class QuietHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        exc = sys.exception()
+        if isinstance(exc, (ConnectionResetError, BrokenPipeError, TimeoutError)):
+            return   # client hung up — routine, not worth a traceback
+        super().handle_error(request, client_address)
+
+
 def main():
     if not CFG["claude_dir"].is_dir():
         log(f"WARNING: {CFG['claude_dir']} does not exist yet — will watch for it")
@@ -1111,12 +1147,11 @@ def main():
     watcher = Watcher(bus)
     watcher.start()
     try:
-        httpd = ThreadingHTTPServer((CFG["host"], CFG["port"]), Handler)
+        httpd = QuietHTTPServer((CFG["host"], CFG["port"]), Handler)
     except OSError as e:
         log(f"cannot bind {CFG['host']}:{CFG['port']}: {e}")
         log("is another instance already running (e.g. under supervisor)?")
         sys.exit(1)
-    httpd.daemon_threads = True
     httpd.bus = bus
     httpd.watcher = watcher
 
