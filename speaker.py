@@ -8,6 +8,7 @@ via Gemini TTS with a word-level cursor.
 Pure Python stdlib — no dependencies. Run: python3 speaker.py
 """
 
+import array
 import base64
 import hashlib
 import json
@@ -865,9 +866,65 @@ def _gemini_call(text, voice):
     return _pcm_to_wav(raw, rate, width=max(1, bits // 8))
 
 
-def tts_cached(text, voice):
-    key = hashlib.sha256(
+def tts_key(text, voice):
+    return hashlib.sha256(
         f"{CFG['model']}|{voice}|{CFG['style']}|{text}".encode()).hexdigest()
+
+
+_timing_cache = OrderedDict()
+_timing_lock = threading.Lock()
+
+
+def analyze_wav(key, wav):
+    """Measure lead/tail silence and inter-speech pauses (10ms RMS windows).
+
+    The client anchors the word cursor to these measured pauses at punctuation
+    boundaries — far more accurate than proportional estimation."""
+    with _timing_lock:
+        hit = _timing_cache.get(key)
+        if hit is not None:
+            return hit
+    try:
+        rate = struct.unpack_from("<I", wav, 24)[0]
+        data = wav[44:]
+        samples = array.array("h")
+        samples.frombytes(data[: len(data) - (len(data) % 2)])
+    except (struct.error, ValueError):
+        return None
+    if not rate or len(samples) < rate // 10:
+        return None
+    win = max(1, rate // 100)                      # 10 ms windows
+    n = len(samples) // win
+    means = [0] * n
+    for i in range(n):
+        seg = samples[i * win:(i + 1) * win]
+        means[i] = sum(v if v >= 0 else -v for v in seg) // win
+    thr = max(160, int(max(means) * 0.04))
+    first = next((i for i, m in enumerate(means) if m > thr), None)
+    if first is None:
+        return None
+    last = n - 1 - next(i for i, m in enumerate(reversed(means)) if m > thr)
+    pauses, run = [], 0
+    for i in range(first, last + 1):
+        if means[i] <= thr:
+            run += 1
+        else:
+            if run >= 12:                          # >=120 ms of silence
+                pauses.append([round((i - run) * .01, 3), round(i * .01, 3)])
+            run = 0
+    timing = {"dur": round(len(samples) / rate, 3),
+              "lead": round(first * .01, 3),
+              "tail": round((n - 1 - last) * .01, 3),
+              "pauses": pauses}
+    with _timing_lock:
+        _timing_cache[key] = timing
+        while len(_timing_cache) > 600:
+            _timing_cache.popitem(last=False)
+    return timing
+
+
+def tts_cached(text, voice):
+    key = tts_key(text, voice)
     with _tts_lock:
         wav = _tts_mem.get(key)
     if wav:
@@ -1082,8 +1139,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"error": str(e)}, e.status)
         except Exception as e:
             return self._json({"error": f"TTS failed: {e}"}, 502)
+        extra = {"Cache-Control": "no-store"}
         try:
-            self._bytes(wav, "audio/wav", extra={"Cache-Control": "no-store"})
+            timing = analyze_wav(tts_key(chunk["text"], voice), wav)
+            if timing:
+                extra["X-Timing"] = json.dumps(timing, separators=(",", ":"))
+        except Exception:
+            pass   # timing is best-effort; audio must still be served
+        try:
+            self._bytes(wav, "audio/wav", extra=extra)
         except (BrokenPipeError, ConnectionResetError):
             pass
 

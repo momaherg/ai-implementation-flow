@@ -413,6 +413,29 @@ function renderItems(root, rec) {
   return chunks;
 }
 
+function wordInfo(w) {
+  // Estimated spoken weight: syllables + digit expansion + acronym spelling,
+  // plus a pause weight for trailing punctuation. anchor = expected real pause.
+  const bare = w.replace(/[^A-Za-z0-9']/g, "");
+  let syl;
+  const digits = (bare.match(/\d/g) || []).length;
+  if (digits) {
+    syl = 2 * digits + Math.max(0, bare.length - digits) * 0.5 + 1;
+  } else if (/^[A-Z0-9]{2,6}$/.test(bare)) {
+    syl = bare.length * 1.3;                       // acronym, spelled out
+  } else {
+    const groups = bare.toLowerCase().match(/[aeiouy]+/g);
+    syl = groups ? groups.length : 1;
+    if (/[^aeiou]e$/.test(bare.toLowerCase()) && syl > 1) syl -= 1;
+    syl = Math.max(1, syl) + Math.max(0, (bare.length - 9) / 5);
+  }
+  let pauseW = 0, anchor = false;
+  if (/[.!?;:]["')\]»]*$/.test(w)) { pauseW = 3.0; anchor = true; }
+  else if (/[,]["')\]»]*$/.test(w)) pauseW = 1.2;
+  else if (/[—–]$/.test(w)) pauseW = 1.2;
+  return { syl: syl + 0.4, pauseW, anchor };
+}
+
 function ensureWords(chunk) {
   if (chunk.words) return;
   const frag = document.createDocumentFragment(), words = [];
@@ -425,9 +448,79 @@ function ensureWords(chunk) {
   chunk.el.textContent = "";
   chunk.el.appendChild(frag);
   chunk.words = words;
+  chunk.winfo = words.map(s => wordInfo(s.textContent));
   let t = 0;
   chunk.cum = words.map(s => (t += s.textContent.length + 1, t));
   chunk.tot = t;
+}
+
+function buildTimeline(chunk, timing) {
+  // Per-word [start,end] seconds. Measured pauses from the server are matched
+  // to punctuation anchors, pinning the cursor at every clause boundary;
+  // between anchors, time is spread by syllable weight.
+  chunk.tl = null; chunk.lastWi = 0;
+  const n = chunk.words ? chunk.words.length : 0;
+  const dur = timing && timing.dur;
+  if (!n || !dur) return;
+  const lead = Math.min((timing.lead || 0), dur * 0.35);
+  const tail = Math.min((timing.tail || 0), dur * 0.35);
+  const info = chunk.winfo;
+  const anchors = [];
+  for (let i = 0; i < n - 1; i++) if (info[i].anchor) anchors.push(i);
+  const pauses = (timing.pauses || []).filter(p => p[1] - p[0] >= 0.12);
+  let bounds = null;
+  if (anchors.length && pauses.length >= anchors.length) {
+    // proportional estimate of each anchor's time, then greedy in-order match
+    const totW = info.reduce((a, w) => a + w.syl + w.pauseW, 0);
+    const est = [];
+    let acc = 0, k = 0;
+    for (let i = 0; i < n && k < anchors.length; i++) {
+      acc += info[i].syl + info[i].pauseW;
+      if (i === anchors[k]) { est.push(lead + (dur - lead - tail) * acc / totW); k++; }
+    }
+    bounds = [];
+    let pi = 0;
+    for (const e of est) {
+      // prefer long pauses near the estimate: sentence gaps dwarf comma gaps
+      let best = -1, bs = Infinity, braw = Infinity;
+      for (let j = pi; j <= pauses.length - (est.length - bounds.length); j++) {
+        if (j >= pauses.length) break;
+        const raw = Math.abs(pauses[j][0] - e);
+        const score = raw - 4 * (pauses[j][1] - pauses[j][0]);
+        if (score < bs) { bs = score; best = j; braw = raw; }
+      }
+      if (best < 0 || braw > 4) { bounds = null; break; }
+      bounds.push(pauses[best]); pi = best + 1;
+    }
+  }
+  const segs = [];
+  if (bounds) {
+    let sw = 0;
+    for (let k = 0; k < anchors.length; k++) {
+      segs.push({ a: sw, b: anchors[k], t0: k ? bounds[k - 1][1] : lead, t1: bounds[k][0] });
+      sw = anchors[k] + 1;
+    }
+    segs.push({ a: sw, b: n - 1,
+                t0: bounds.length ? bounds[bounds.length - 1][1] : lead,
+                t1: dur - tail });
+  } else {
+    segs.push({ a: 0, b: n - 1, t0: lead, t1: dur - tail });
+  }
+  const tl = new Array(n);
+  for (const s of segs) {
+    let tot = 0;
+    for (let i = s.a; i <= s.b; i++)
+      tot += info[i].syl + (i === s.b && bounds ? 0 : info[i].pauseW);
+    tot = Math.max(tot, 0.001);
+    const span = Math.max(0.05, s.t1 - s.t0);
+    let acc = s.t0;
+    for (let i = s.a; i <= s.b; i++) {
+      const pw = (i === s.b && bounds) ? 0 : info[i].pauseW;
+      tl[i] = [acc, acc + span * info[i].syl / tot];
+      acc += span * (info[i].syl + pw) / tot;
+    }
+  }
+  chunk.tl = tl;
 }
 
 function recLabel(rec) {
@@ -601,12 +694,12 @@ $("menuBtn").onclick = () => $("side").classList.toggle("open");
 
 /* ====================== audio fetch + loader ====================== */
 function ck(rid, cid) { return rid + "|" + cid + "|" + $("voice").value; }
-function putCache(key, url) {
-  urlCache.set(key, url); urlOrder.push(key);
+function putCache(key, entry) {   // entry: {url, timing}
+  urlCache.set(key, entry); urlOrder.push(key);
   while (urlOrder.length > 250) {
     const old = urlOrder.shift();
-    const u = urlCache.get(old);
-    if (u) { urlCache.delete(old); URL.revokeObjectURL(u); }
+    const e = urlCache.get(old);
+    if (e) { urlCache.delete(old); URL.revokeObjectURL(e.url); }
   }
 }
 function sleepAbortable(ms, signal) {
@@ -638,12 +731,15 @@ function fireFetch(rid, chunk, fromLoader) {
           throw new Error("server unreachable");
         }
         if (r.ok) {
-          const url = URL.createObjectURL(await r.blob());
-          putCache(key, url);
+          let timing = null;
+          try { timing = JSON.parse(r.headers.get("X-Timing") || "null"); }
+          catch (e2) {}
+          const entry = { url: URL.createObjectURL(await r.blob()), timing };
+          putCache(key, entry);
           chunk.el.classList.add("ready");
           chunk.el.classList.remove("failed");
           updateBufferBar(); updateChip();
-          return url;
+          return entry;
         }
         let msg = "TTS error " + r.status;
         try { msg = (await r.json()).error || msg; } catch (e) {}
@@ -785,11 +881,11 @@ async function advance(idx, seq) {
   chunk.el.scrollIntoView({ behavior: "smooth", block: "center" });
   updatePos();
   const key = ck(player.rid, chunk.id);
-  let url = urlCache.get(key);
-  if (!url) {
+  let entry = urlCache.get(key);
+  if (!entry) {
     setStatus("synthesizing…");
     try {
-      url = await (inflight.get(key)?.promise || fireFetch(player.rid, chunk, false));
+      entry = await (inflight.get(key)?.promise || fireFetch(player.rid, chunk, false));
     } catch (e) {
       if (seq !== player.seq) return;
       if (e.aborted) { setStatus("loading stopped — press ▶ to continue"); }
@@ -799,7 +895,7 @@ async function advance(idx, seq) {
     }
   }
   if (seq !== player.seq) return;
-  audio.src = url;
+  audio.src = entry.url;
   audio.playbackRate = parseFloat($("speed").value);
   audio.onended = () => {
     chunk.el.classList.add("played");
@@ -815,6 +911,7 @@ async function advance(idx, seq) {
   }
   setStatus("");
   ensureWords(chunk);
+  buildTimeline(chunk, entry.timing);
   startCursor(idx, seq);
 }
 
@@ -900,17 +997,27 @@ function startCursor(idx, seq) {
   const tick = () => {
     if (seq !== player.seq || player.cur !== idx) return;
     const c = player.chunks[idx];
-    if (c && c.words && audio.duration && isFinite(audio.duration)) {
-      const frac = Math.min(0.999, audio.currentTime / audio.duration);
-      const target = frac * c.tot;
-      let wi = c.cum.findIndex(v => v >= target);
-      if (wi < 0) wi = c.words.length - 1;
+    if (c && c.words && c.words.length && audio.duration && isFinite(audio.duration)) {
+      const t = audio.currentTime;
+      let wi;
+      if (c.tl) {
+        // measured timeline: last word whose start has passed
+        wi = Math.min(c.lastWi || 0, c.tl.length - 1);
+        if (c.tl[wi][0] > t) wi = 0;
+        while (wi + 1 < c.tl.length && c.tl[wi + 1][0] <= t) wi++;
+        c.lastWi = wi;
+      } else {
+        // fallback: proportional by characters
+        const target = Math.min(0.999, t / audio.duration) * c.tot;
+        wi = c.cum.findIndex(v => v >= target);
+        if (wi < 0) wi = c.words.length - 1;
+      }
       const el = c.words[wi];
       if (el !== curWordEl) {
         if (curWordEl) curWordEl.classList.remove("now");
         el.classList.add("now"); curWordEl = el;
       }
-      updateFill(frac);
+      updateFill(Math.min(1, t / audio.duration));
     }
     rafId = requestAnimationFrame(tick);
   };
