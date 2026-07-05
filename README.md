@@ -10,10 +10,17 @@ each finished assistant response to an always-open browser tab. Turn on
 any sentence to start from there.
 
 - **Fast**: the first sentence is synthesized as a small chunk (one short API
-  call), the next chunk pre-fetches while the current one plays, and all audio
-  is cached in memory + `~/.cache/claude-speaker`. Replays are instant.
-- **Generic**: not tied to a project or session — it always shows the newest
-  response across the whole machine, with a history drawer for the last 50.
+  call) and playback starts immediately while the rest of the message streams
+  in (2 parallel synth requests). All audio is cached in memory +
+  `~/.cache/claude-speaker`; replays are instant.
+- **Two progress layers**: the footer bar and the text itself show what you've
+  *read* (orange fill / dimmed sentences) and what's *loaded* (green underline
+  / green bar) — like a video buffer. Stopping the loading and pausing the
+  audio are separate controls.
+- **Browse everything**: the sidebar lists every project on the machine, its
+  sessions (titled by their summary or first prompt), and the full back-and-forth
+  of any session — your prompts, Claude's replies, and tool-call runs between
+  them. Press ▶ on any message, or click any sentence, to listen from there.
 - **Zero dependencies**: one Python stdlib file. Clone → run.
 
 ## Quick start (any machine)
@@ -61,9 +68,9 @@ All via `.env` next to `speaker.py` (see `.env.example`). Notable:
 
 | var | default | |
 |---|---|---|
-| `GEMINI_API_KEY` | — | required for audio |
-| `SPEAKER_TTS_MODEL` | `gemini-3.1-flash-tts-preview` | any Gemini TTS model; names containing `2.5` automatically use the older `generateContent` API shape |
-| `SPEAKER_VOICE` | `Kore` | default voice (page has a live dropdown) |
+| `GEMINI_API_KEY` | — | required for audio (also settable from the ⚙ dialog in the UI) |
+| `SPEAKER_TTS_MODEL` | `gemini-3.1-flash-tts-preview` | any Gemini TTS model (called via `generateContent` with audio response modality) |
+| `SPEAKER_VOICE` | `Zephyr` | default voice (page has a live dropdown) |
 | `SPEAKER_PORT` | `8484` | |
 | `SPEAKER_WARM` | `1` | pre-synthesize the first sentence of every new response while a tab is connected, so pressing play (or autoplay) is near-instant |
 | `SPEAKER_STYLE` | empty | style instruction prepended to TTS input, e.g. `Read briskly and clearly:` |
@@ -79,9 +86,12 @@ fenced code blocks are shown dimmed but not spoken.
 
 ## UI cheatsheet
 
-| key | action |
+| control | action |
 |---|---|
-| `space` | play / pause |
+| `space` / ▶ | play / pause the **audio** (loading keeps going) |
+| `✕ stop loading` chip | cancel background synthesis (audio keeps playing; `⟳ load all` resumes it) |
+| ⏹ | stop audio **and** loading |
 | `← / →` | previous / next sentence |
-| click a sentence | play from there |
-| autoplay toggle | speak every new response as it arrives |
+| click a sentence | play that message from there |
+| click the progress bar | jump within the current message |
+| autoplay toggle | speak every new response as it arrives (Live view) |

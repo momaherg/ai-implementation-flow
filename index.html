@@ -6,140 +6,290 @@
 <title>Claude Speaker</title>
 <style>
   :root {
-    --bg: #0e1116; --panel: #161b22; --border: #262d38;
-    --fg: #d5dbe4; --dim: #7d8590; --accent: #e8905a; --accent2: #f0b429;
-    --chunk-bg: rgba(232, 144, 90, .10); --word-bg: rgba(240, 180, 41, .35);
+    --bg: #0b0e14; --panel: #10141c; --card: #131926; --card2: #171e2c;
+    --border: #1f2735; --border2: #2a3446;
+    --fg: #ccd5e3; --dim: #7e8aa1; --faint: #566076;
+    --accent: #ff9e64; --accent-soft: rgba(255,158,100,.14);
+    --gold: #e0af68; --green: #9ece6a; --red: #f7768e; --blue: #7aa2f7;
+    --user: #1a2233;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { height: 100%; }
   body {
     background: var(--bg); color: var(--fg);
-    font: 16px/1.65 -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
-    display: flex; flex-direction: column;
+    font: 15px/1.7 -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+    display: flex; flex-direction: column; overflow: hidden;
   }
+  button { font: inherit; cursor: pointer; }
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-thumb { background: #232c3d; border-radius: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+
+  /* ---------- header ---------- */
   header {
-    display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
-    padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; gap: 10px; padding: 8px 14px;
+    background: var(--panel); border-bottom: 1px solid var(--border);
+    flex-shrink: 0; z-index: 30;
   }
-  .brand { font-weight: 700; white-space: nowrap; }
+  #menuBtn { display: none; background: none; border: 1px solid var(--border);
+             color: var(--fg); border-radius: 6px; padding: 3px 9px; }
+  .brand { font-weight: 700; font-size: 15px; white-space: nowrap; letter-spacing: .2px; }
   #dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%;
-         background: #666; margin-left: 6px; vertical-align: middle; }
-  #dot.on { background: #3fb950; } #dot.err { background: #d29922; }
-  #meta { color: var(--dim); font-size: 13px; flex: 1; min-width: 140px;
-          overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  header select, header button.hbtn {
-    background: var(--bg); color: var(--fg); border: 1px solid var(--border);
-    border-radius: 6px; padding: 4px 8px; font-size: 13px; cursor: pointer;
+         background: #555; margin-left: 7px; vertical-align: 1px;
+         transition: background .3s; }
+  #dot.on { background: var(--green); box-shadow: 0 0 6px var(--green); }
+  #dot.err { background: var(--gold); }
+  #ctx { color: var(--dim); font-size: 13px; flex: 1; min-width: 60px;
+         overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  header select {
+    background: var(--card); color: var(--fg); border: 1px solid var(--border);
+    border-radius: 6px; padding: 3px 6px; font-size: 12.5px;
   }
-  label.tog { display: flex; align-items: center; gap: 5px; font-size: 13px;
+  label.tog { display: flex; align-items: center; gap: 5px; font-size: 12.5px;
               color: var(--dim); cursor: pointer; white-space: nowrap; user-select: none; }
   label.tog input { accent-color: var(--accent); }
+  .hbtn { background: var(--card); color: var(--fg); border: 1px solid var(--border);
+          border-radius: 6px; padding: 3px 10px; font-size: 13px; }
+  .hbtn:hover { border-color: var(--border2); }
 
+  /* ---------- layout ---------- */
+  #layout { flex: 1; display: flex; min-height: 0; }
+  nav#side {
+    width: 264px; flex-shrink: 0; background: var(--panel);
+    border-right: 1px solid var(--border); overflow-y: auto; padding: 10px 8px 30px;
+  }
+  .nav-live {
+    display: flex; align-items: center; gap: 8px; padding: 9px 12px;
+    border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 14px;
+    border: 1px solid transparent;
+  }
+  .nav-live:hover { background: var(--card); }
+  .nav-live.sel { background: var(--accent-soft); border-color: rgba(255,158,100,.25);
+                  color: var(--accent); }
+  .nav-sec { font-size: 10.5px; letter-spacing: 1.4px; color: var(--faint);
+             padding: 16px 12px 6px; display: flex; justify-content: space-between;
+             align-items: center; }
+  .nav-sec button { background: none; border: none; color: var(--faint); font-size: 12px; }
+  .nav-sec button:hover { color: var(--dim); }
+  .proj { border-radius: 8px; margin-bottom: 1px; }
+  .proj > .phead { display: flex; align-items: center; gap: 7px; padding: 7px 12px;
+                   cursor: pointer; border-radius: 8px; }
+  .proj > .phead:hover { background: var(--card); }
+  .proj .arrow { color: var(--faint); font-size: 10px; width: 10px;
+                 transition: transform .15s; flex-shrink: 0; }
+  .proj.open .arrow { transform: rotate(90deg); }
+  .proj .pname { flex: 1; font-size: 13.5px; overflow: hidden;
+                 text-overflow: ellipsis; white-space: nowrap; }
+  .proj .pmeta { font-size: 11px; color: var(--faint); white-space: nowrap; }
+  .plist { display: none; padding: 2px 0 6px 14px; }
+  .proj.open .plist { display: block; }
+  .sess { padding: 6px 10px; border-radius: 7px; cursor: pointer; margin: 1px 0;
+          border-left: 2px solid var(--border); }
+  .sess:hover { background: var(--card); }
+  .sess.sel { background: var(--accent-soft); border-left-color: var(--accent); }
+  .sess .st { font-size: 12.5px; line-height: 1.4; display: -webkit-box;
+              -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .sess .sm { font-size: 11px; color: var(--faint); margin-top: 2px; }
+
+  #main { flex: 1; overflow-y: auto; min-width: 0; scroll-behavior: smooth; }
+  .inner { max-width: 800px; margin: 0 auto; padding: 22px 26px 170px; }
+
+  /* ---------- banner ---------- */
   #banner {
-    display: none; padding: 8px 16px; font-size: 14px; cursor: pointer;
-    background: #2d2410; color: var(--accent2); border-bottom: 1px solid var(--border);
+    display: none; position: absolute; top: 52px; left: 50%; transform: translateX(-50%);
+    z-index: 35; max-width: min(640px, 92vw);
+    padding: 9px 18px; font-size: 13.5px; cursor: pointer; border-radius: 10px;
+    background: #2c2410; color: var(--gold); border: 1px solid #4a3c1a;
+    box-shadow: 0 6px 24px rgba(0,0,0,.5);
   }
   #banner.show { display: block; }
-  #banner.error { background: #3d1a1a; color: #ff9c9c; }
+  #banner.error { background: #331a1f; color: var(--red); border-color: #57262f; }
 
-  #wrap { flex: 1; overflow-y: auto; display: flex; }
-  main { max-width: 860px; margin: 0 auto; padding: 28px 24px 140px; width: 100%; }
-  #empty { color: var(--dim); text-align: center; margin-top: 12vh; }
+  /* ---------- cards / messages ---------- */
+  .card { background: var(--card); border: 1px solid var(--border);
+          border-radius: 12px; padding: 16px 20px; margin-bottom: 14px; }
+  .chead { display: flex; align-items: center; gap: 10px; margin-bottom: 10px;
+           padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+  .chead .who { font-weight: 700; font-size: 13px; }
+  .chead .who.claude { color: var(--accent); }
+  .chead .who.you { color: var(--blue); }
+  .chead .time { font-size: 11.5px; color: var(--faint); flex: 1; }
+  .pbtn { width: 30px; height: 30px; border-radius: 50%; border: 1px solid var(--border2);
+          background: var(--card2); color: var(--accent); font-size: 12px; flex-shrink: 0;
+          display: flex; align-items: center; justify-content: center; }
+  .pbtn:hover { background: var(--accent); color: #14100c; border-color: var(--accent); }
 
-  .blk { margin: 0 0 14px; }
-  .blk.h { font-weight: 700; font-size: 1.12em; margin-top: 20px; }
-  .blk.li { padding-left: 22px; position: relative; margin-bottom: 6px; }
-  .blk.li::before { content: "•"; position: absolute; left: 6px; color: var(--dim); }
+  .msg { content-visibility: auto; contain-intrinsic-size: 160px; }
+  .msg.user { background: var(--user); border-color: #232e47;
+              margin-left: 8%; }
+  .msg.user .mbody { color: #b6c2da; font-size: 14px; }
+  .tooldiv { text-align: center; color: var(--faint); font-size: 11.5px;
+             margin: 4px 0 14px; user-select: none; }
+  .tooldiv::before, .tooldiv::after { content: "···"; letter-spacing: 3px; margin: 0 8px;
+                                      color: #2a3446; }
+  .sesshead { margin-bottom: 18px; }
+  .sesshead h2 { font-size: 17px; line-height: 1.45; margin-bottom: 4px; }
+  .sesshead .sub { font-size: 12.5px; color: var(--dim); }
+  h4.rec { color: var(--dim); font-size: 12px; letter-spacing: 1px;
+           margin: 26px 0 10px; text-transform: uppercase; }
+  .hitem { display: flex; gap: 10px; align-items: baseline; padding: 8px 12px;
+           border: 1px solid var(--border); border-radius: 9px; margin-bottom: 6px;
+           cursor: pointer; background: var(--card); }
+  .hitem:hover { border-color: var(--border2); background: var(--card2); }
+  .hitem .hp { font-size: 12px; color: var(--accent); white-space: nowrap; }
+  .hitem .ht { font-size: 11px; color: var(--faint); white-space: nowrap; }
+  .hitem .hv { font-size: 13px; color: var(--dim); overflow: hidden;
+               text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+  #empty { color: var(--dim); text-align: center; margin-top: 14vh; font-size: 14px; }
+  .loading { color: var(--dim); text-align: center; margin-top: 10vh; }
+
+  /* ---------- readable text: chunks & words ---------- */
+  .blk { margin: 0 0 13px; }
+  .blk.h { font-weight: 700; font-size: 1.1em; margin-top: 18px; }
+  .blk.li { padding-left: 20px; position: relative; margin-bottom: 5px; }
+  .blk.li::before { content: "•"; position: absolute; left: 5px; color: var(--faint); }
   pre.code {
-    background: #10141a; border: 1px solid var(--border); border-left: 3px solid #3a4250;
-    border-radius: 6px; padding: 10px 12px; margin: 0 0 14px; overflow-x: auto;
-    font: 13px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; color: #9aa4b2;
-    position: relative;
+    background: #0d1119; border: 1px solid var(--border);
+    border-left: 3px solid #33405a; border-radius: 7px; padding: 10px 12px;
+    margin: 0 0 13px; overflow-x: auto; position: relative;
+    font: 12.5px/1.55 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    color: #8b96ab;
   }
-  pre.code::after { content: "code — not spoken"; position: absolute; top: 4px; right: 8px;
-    font-size: 10px; color: #555e6b; font-family: inherit; }
-
-  .chunk { border-radius: 4px; cursor: pointer; transition: background .15s;
-           padding: 1px 2px; margin: -1px -2px; }
+  pre.code::after { content: "code · not spoken"; position: absolute; top: 3px;
+    right: 8px; font-size: 9.5px; color: #465067; }
+  .chunk { border-radius: 4px; cursor: pointer; padding: 1px 2px; margin: -1px -2px;
+           transition: background .15s, color .2s;
+           border-bottom: 1px dotted transparent; }
   .chunk:hover { background: rgba(255,255,255,.05); }
-  .chunk.active { background: var(--chunk-bg); }
-  .chunk.played { color: var(--dim); }
-  .w { border-radius: 3px; }
-  .w.now { background: var(--word-bg); color: #fff; }
+  .chunk.ready { border-bottom-color: rgba(158,206,106,.55); }   /* loaded */
+  .chunk.failed { border-bottom-color: var(--red); }
+  .chunk.playing { background: var(--accent-soft); }
+  .chunk.played { color: var(--faint); }
+  .w.now { background: rgba(224,175,104,.4); color: #fff; border-radius: 3px; }
 
+  /* ---------- player footer ---------- */
   footer {
-    position: fixed; left: 0; right: 0; bottom: 0;
-    background: var(--panel); border-top: 1px solid var(--border);
-    padding: 10px 16px; display: flex; align-items: center; gap: 14px;
+    flex-shrink: 0; background: rgba(14,18,26,.92); backdrop-filter: blur(10px);
+    border-top: 1px solid var(--border); padding: 9px 18px 11px; z-index: 30;
   }
-  #playBtn {
-    width: 52px; height: 52px; border-radius: 50%; border: none; cursor: pointer;
-    background: var(--accent); color: #14100c; font-size: 22px; flex-shrink: 0;
-    display: flex; align-items: center; justify-content: center;
-  }
-  #playBtn:hover { filter: brightness(1.1); }
+  #bar { position: relative; height: 6px; border-radius: 3px; background: #1c2433;
+         cursor: pointer; margin-bottom: 9px; overflow: hidden; }
+  #barBuf, #barFill { position: absolute; inset: 0 auto 0 0; border-radius: 3px; }
+  #barBuf { background: rgba(158,206,106,.28); width: 0; }         /* loaded */
+  #barFill { background: var(--accent); width: 0; }                 /* read   */
+  .frow { display: flex; align-items: center; gap: 12px; }
   .skip { background: none; border: 1px solid var(--border); color: var(--fg);
-          border-radius: 6px; width: 34px; height: 34px; cursor: pointer; font-size: 14px; }
-  #progWrap { flex: 1; }
-  #prog { height: 5px; background: var(--border); border-radius: 3px; overflow: hidden; }
-  #progFill { height: 100%; width: 0%; background: var(--accent); transition: width .2s linear; }
-  #status { font-size: 12px; color: var(--dim); margin-top: 5px; min-height: 15px; }
-  #pos { font-size: 12px; color: var(--dim); white-space: nowrap; }
-
-  #hist {
-    position: fixed; top: 0; right: -380px; width: 360px; max-width: 92vw; bottom: 0;
-    background: var(--panel); border-left: 1px solid var(--border); z-index: 20;
-    transition: right .2s; overflow-y: auto; padding: 14px;
+          border-radius: 7px; width: 34px; height: 34px; font-size: 13px; }
+  .skip:hover { border-color: var(--border2); background: var(--card); }
+  #playBtn {
+    width: 46px; height: 46px; border-radius: 50%; border: none; flex-shrink: 0;
+    background: linear-gradient(135deg, var(--accent), #e07b3a); color: #14100c;
+    font-size: 18px; display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 3px 14px rgba(255,158,100,.25);
   }
-  #hist.open { right: 0; }
-  #hist h3 { font-size: 14px; color: var(--dim); margin-bottom: 10px; }
-  .hitem { padding: 9px 10px; border: 1px solid var(--border); border-radius: 8px;
-           margin-bottom: 8px; cursor: pointer; }
-  .hitem:hover { border-color: var(--accent); }
-  .hitem .top { font-size: 12px; color: var(--accent); margin-bottom: 3px; }
-  .hitem .pv { font-size: 13px; color: var(--fg); }
-  .hitem.cur { border-color: var(--accent); background: var(--chunk-bg); }
+  #playBtn:hover { filter: brightness(1.12); }
+  #nfo { flex: 1; min-width: 0; }
+  #nowLabel { font-size: 12.5px; color: var(--dim); overflow: hidden;
+              text-overflow: ellipsis; white-space: nowrap; }
+  #status { font-size: 11.5px; color: var(--faint); min-height: 15px; }
+  #status.err { color: var(--red); }
+  #pos { font-size: 12px; color: var(--dim); white-space: nowrap; }
+  .chip { display: flex; align-items: center; gap: 7px; background: var(--card);
+          border: 1px solid var(--border); border-radius: 16px; padding: 4px 6px 4px 12px;
+          font-size: 12px; color: var(--dim); white-space: nowrap; }
+  .chip .spin { width: 11px; height: 11px; border: 2px solid var(--border2);
+                border-top-color: var(--green); border-radius: 50%;
+                animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .chip button { background: none; border: 1px solid var(--border2); color: var(--dim);
+                 border-radius: 12px; padding: 1px 9px; font-size: 11.5px; }
+  .chip button:hover { color: var(--fg); border-color: var(--dim); }
+  .chip.done { color: var(--green); border-color: rgba(158,206,106,.3); }
 
-  #modal { position: fixed; inset: 0; background: rgba(0,0,0,.55); z-index: 40;
+  /* ---------- modal ---------- */
+  #modal { position: fixed; inset: 0; background: rgba(0,0,0,.6); z-index: 50;
            display: none; align-items: center; justify-content: center; }
   #modal.open { display: flex; }
-  #modal .card { background: var(--panel); border: 1px solid var(--border);
-                 border-radius: 10px; padding: 20px; width: 420px; max-width: 92vw; }
-  #modal h3 { font-size: 15px; margin-bottom: 12px; }
+  #modal .mcard { background: var(--panel); border: 1px solid var(--border2);
+                  border-radius: 12px; padding: 22px; width: 430px; max-width: 92vw; }
+  #modal h3 { font-size: 15px; margin-bottom: 14px; }
   #modal input { width: 100%; background: var(--bg); border: 1px solid var(--border);
-                 color: var(--fg); border-radius: 6px; padding: 8px 10px; font-size: 14px; }
-  #modal .hint { font-size: 12px; color: var(--dim); margin: 8px 0 14px; }
+                 color: var(--fg); border-radius: 7px; padding: 8px 11px; font-size: 14px; }
+  #modal .hint { font-size: 12px; color: var(--dim); margin: 9px 0 14px; line-height: 1.55; }
   #modal .row { display: flex; gap: 8px; justify-content: flex-end; }
-  #modal button { background: var(--bg); color: var(--fg); border: 1px solid var(--border);
-                  border-radius: 6px; padding: 6px 14px; cursor: pointer; font-size: 13px; }
-  #modal button.primary { background: var(--accent); color: #14100c; border: none; }
-  #keyMsg { font-size: 12px; margin-top: 8px; min-height: 15px; }
-  #keyMsg.err { color: #ff9c9c; } #keyMsg.ok { color: #3fb950; }
-  @media (max-width: 640px) { header { gap: 8px; } main { padding: 18px 14px 140px; } }
+  #modal .row button { background: var(--card); color: var(--fg);
+                       border: 1px solid var(--border); border-radius: 7px;
+                       padding: 6px 15px; font-size: 13px; }
+  #modal .row button.primary { background: var(--accent); color: #14100c; border: none; }
+  #keyMsg { font-size: 12px; margin-top: 8px; min-height: 16px; }
+  #keyMsg.err { color: var(--red); } #keyMsg.ok { color: var(--green); }
+
+  @media (max-width: 760px) {
+    #menuBtn { display: block; }
+    nav#side { position: fixed; left: -280px; top: 45px; bottom: 0; z-index: 40;
+               transition: left .18s; box-shadow: 8px 0 30px rgba(0,0,0,.5); }
+    nav#side.open { left: 0; }
+    .inner { padding: 16px 14px 170px; }
+    .msg.user { margin-left: 4%; }
+    #ctx { display: none; }
+  }
 </style>
 </head>
 <body>
 <header>
+  <button id="menuBtn">☰</button>
   <span class="brand">🔊 Claude Speaker<span id="dot"></span></span>
-  <span id="meta">waiting for a response…</span>
+  <span id="ctx"></span>
   <label class="tog"><input type="checkbox" id="autoplay"> autoplay</label>
-  <select id="speed" title="speed">
+  <select id="speed" title="playback speed">
     <option value="0.9">0.9×</option><option value="1" selected>1×</option>
     <option value="1.15">1.15×</option><option value="1.3">1.3×</option>
     <option value="1.5">1.5×</option><option value="1.75">1.75×</option>
   </select>
   <select id="voice" title="voice"></select>
-  <button class="hbtn" id="histBtn">history</button>
   <button class="hbtn" id="setBtn" title="settings">⚙</button>
 </header>
+<div id="banner"></div>
+
+<div id="layout">
+  <nav id="side">
+    <div class="nav-live" id="navLive">📡 Live <span style="flex:1"></span>
+      <span style="font-size:10.5px;color:var(--faint);font-weight:400">latest response</span>
+    </div>
+    <div class="nav-sec">PROJECTS <button id="reloadProj" title="refresh">⟳</button></div>
+    <div id="projList"></div>
+  </nav>
+  <div id="main"><div class="inner" id="inner"></div></div>
+</div>
+
+<footer>
+  <div id="bar" title="click to jump"><div id="barBuf"></div><div id="barFill"></div></div>
+  <div class="frow">
+    <button class="skip" id="prevBtn" title="previous sentence (←)">⏮</button>
+    <button id="playBtn" title="play / pause audio (space)">▶</button>
+    <button class="skip" id="nextBtn" title="next sentence (→)">⏭</button>
+    <button class="skip" id="stopBtn" title="stop audio + stop loading">⏹</button>
+    <div id="nfo">
+      <div id="nowLabel"></div>
+      <div id="status"></div>
+    </div>
+    <div class="chip" id="chip" hidden>
+      <span class="spin" id="chipSpin" hidden></span>
+      <span id="chipTxt"></span>
+      <button id="chipBtn"></button>
+    </div>
+    <span id="pos"></span>
+  </div>
+</footer>
+
 <div id="modal">
-  <div class="card">
+  <div class="mcard">
     <h3>Settings</h3>
     <label for="keyInput" style="font-size:13px;color:var(--dim)">Gemini API key</label>
     <input type="password" id="keyInput" placeholder="AIza…" autocomplete="off">
     <div class="hint">Get one free at <b>aistudio.google.com</b> → “Get API key”.
-      It's stored server-side in <code>speaker/.env</code>, applied immediately,
-      and kept across restarts.</div>
+      Stored server-side in <code>speaker/.env</code>, applied immediately,
+      kept across restarts.</div>
     <div id="keyMsg"></div>
     <div class="row">
       <button id="keyCancel">Cancel</button>
@@ -147,271 +297,588 @@
     </div>
   </div>
 </div>
-<div id="banner"></div>
-<div id="wrap"><main>
-  <div id="empty">No response yet — it appears here the moment Claude finishes a reply in any project.</div>
-  <div id="text"></div>
-</main></div>
-<aside id="hist"><h3>Recent responses</h3><div id="histList"></div></aside>
-<footer>
-  <button class="skip" id="prevBtn" title="previous sentence (←)">⏮</button>
-  <button id="playBtn" title="play/pause (space)">▶</button>
-  <button class="skip" id="nextBtn" title="next sentence (→)">⏭</button>
-  <div id="progWrap">
-    <div id="prog"><div id="progFill"></div></div>
-    <div id="status"></div>
-  </div>
-  <span id="pos"></span>
-</footer>
 
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
-const VOICES = ["Kore","Zephyr","Puck","Charon","Fenrir","Leda","Orus","Aoede",
-                "Enceladus","Achird","Sadaltager","Vindemiatrix"];
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+const VOICES = ["Zephyr","Kore","Puck","Charon","Fenrir","Leda","Orus","Aoede",
+                "Enceladus","Achird","Sadaltager","Vindemiatrix"];
+const CONC = 2;              // parallel TTS requests while streaming a message
+const audio = new Audio();
+audio.preservesPitch = true;
 
-const state = {
-  record: null, chunks: [],      // chunks: [{id, text, el, words:[el], bounds:[t0..]}]
-  cur: -1, playing: false, paused: false,
-  audioCache: new Map(), cacheOrder: [],
-  rafId: null,
-};
-const player = new Audio();
-player.preservesPitch = true;
+/* ============================== state ============================== */
+const state = { view: "live", latest: null, shown: null, history: [],
+                sessions: {}, curSession: null };
+const player = { rid: null, chunks: [], cur: -1, mode: "idle", seq: 0, label: "" };
+const urlCache = new Map();   // "rid|cid|voice" -> blob URL
+const urlOrder = [];
+const inflight = new Map();   // key -> {ctrl, promise, fromLoader}
+const loader = { on: false, rid: null, order: [] };
+let rafId = null, curWordEl = null;
 
-// ---- settings (persisted) ----
+/* ============================ settings ============================ */
 const settings = {
   get autoplay() { return localStorage.spk_autoplay === "1"; },
   set autoplay(v) { localStorage.spk_autoplay = v ? "1" : "0"; },
-  get speed() { return parseFloat(localStorage.spk_speed || "1"); },
-  set speed(v) { localStorage.spk_speed = v; },
-  get voice() { return localStorage.spk_voice || ""; },
-  set voice(v) { localStorage.spk_voice = v; },
 };
-VOICES.forEach(v => {
-  const o = document.createElement("option"); o.value = o.textContent = v;
-  $("voice").appendChild(o);
-});
+VOICES.forEach(v => { const o = document.createElement("option");
+  o.value = o.textContent = v; $("voice").appendChild(o); });
 $("autoplay").checked = settings.autoplay;
-$("speed").value = String(settings.speed);
+$("speed").value = localStorage.spk_speed || "1";
 $("autoplay").onchange = () => settings.autoplay = $("autoplay").checked;
-$("speed").onchange = () => { settings.speed = $("speed").value;
-                              player.playbackRate = parseFloat($("speed").value); };
-$("voice").onchange = () => settings.voice = $("voice").value;
+$("speed").onchange = () => { localStorage.spk_speed = $("speed").value;
+  audio.playbackRate = parseFloat($("speed").value); };
+$("voice").onchange = () => { localStorage.spk_voice = $("voice").value;
+  repaintReady(); updateBufferBar(); updateChip();
+  if (loader.on) pump(); };
 
-// ---- banner / status ----
-let bannerAction = null;
+/* ========================= small helpers ========================== */
+async function api(path) {
+  const r = await fetch(path);
+  if (!r.ok) throw new Error("api " + r.status);
+  return r.json();
+}
+function relTime(x) {
+  const ms = typeof x === "number" ? x * 1000 : Date.parse(x);
+  if (!ms) return "";
+  const s = Math.max(0, (Date.now() - ms) / 1000);
+  if (s < 60) return `${s | 0}s ago`;
+  if (s < 3600) return `${(s / 60) | 0}m ago`;
+  if (s < 86400) return `${(s / 3600) | 0}h ago`;
+  return `${(s / 86400) | 0}d ago`;
+}
+function clockTime(iso) {
+  const d = new Date(iso);
+  return isNaN(d) ? "" : d.toLocaleString([], { month: "short", day: "numeric",
+    hour: "2-digit", minute: "2-digit" });
+}
+function fmtSize(b) { return b > 1e6 ? (b / 1e6).toFixed(1) + " MB"
+                           : Math.max(1, b / 1e3 | 0) + " KB"; }
+function setCtx(t) { $("ctx").textContent = t || ""; }
+function setStatus(m, err) { $("status").textContent = m || "";
+  $("status").className = err ? "err" : ""; }
+
+let bannerAction = null, bannerTimer = null;
 function banner(msg, action, isError) {
   const b = $("banner");
   b.textContent = msg; b.className = "show" + (isError ? " error" : "");
   bannerAction = action || null;
+  clearTimeout(bannerTimer);
+  if (!isError) bannerTimer = setTimeout(clearBanner, 12000);
 }
 function clearBanner() { $("banner").className = ""; bannerAction = null; }
-$("banner").onclick = () => { if (bannerAction) { const a = bannerAction; clearBanner(); a(); } };
-const setStatus = m => $("status").textContent = m || "";
+$("banner").onclick = () => { const a = bannerAction; clearBanner(); if (a) a(); };
 
-// ---- render ----
-function esc(s) { const d = document.createElement("div"); d.textContent = s; return d.innerHTML; }
-
-function render(record) {
-  stop();
-  state.record = record; state.chunks = []; state.cur = -1;
-  $("empty").style.display = "none";
-  const root = $("text"); root.innerHTML = "";
-  for (const it of record.items) {
+/* =========================== rendering ============================ */
+function renderItems(root, rec) {
+  // Builds the readable text; returns chunk objects. Word spans are created
+  // lazily (ensureWords) so huge conversations stay light.
+  const chunks = [];
+  let holder = null;
+  for (const it of rec.items) {
     if (it.t === "code") {
-      const pre = document.createElement("pre"); pre.className = "code";
-      pre.textContent = it.text; root.appendChild(pre);
+      const pre = document.createElement("pre");
+      pre.className = "code"; pre.textContent = it.text;
+      root.appendChild(pre); holder = null;
       continue;
     }
-    let holder;
-    if (it.nb || !root.lastElementChild || root.lastElementChild.tagName === "PRE") {
+    if (it.nb || !holder) {
       holder = document.createElement("div");
       holder.className = "blk " + it.style;
       root.appendChild(holder);
     } else {
-      holder = root.lastElementChild;
       holder.appendChild(document.createTextNode(" "));
     }
     const span = document.createElement("span");
-    span.className = "chunk"; span.dataset.cid = it.id;
-    const words = [];
-    it.text.split(/\s+/).forEach((w, i, arr) => {
-      const ws = document.createElement("span"); ws.className = "w"; ws.textContent = w;
-      span.appendChild(ws); words.push(ws);
-      if (i < arr.length - 1) span.appendChild(document.createTextNode(" "));
-    });
-    span.onclick = () => playFrom(chunkIndexById(it.id));
+    span.className = "chunk"; span.textContent = it.text;
+    if (urlCache.has(rec.id + "|" + it.id + "|" + $("voice").value))
+      span.classList.add("ready");
     holder.appendChild(span);
-    // proportional word timing weights
-    let tot = 0;
-    const cum = words.map(ws => (tot += ws.textContent.length + 1, tot));
-    state.chunks.push({ id: it.id, text: it.text, el: span, words, cum, tot });
+    const chunk = { id: it.id, text: it.text, el: span, words: null, cum: null, tot: 0 };
+    chunks.push(chunk);
+    span.onclick = () => activateRecord(rec.id, chunks, chunks.indexOf(chunk), rec._label);
   }
-  updateMeta(); updatePos(); updatePlayBtn(); markCurrentHistory();
+  return chunks;
 }
 
-function chunkIndexById(id) { return state.chunks.findIndex(c => c.id === id); }
+function ensureWords(chunk) {
+  if (chunk.words) return;
+  const frag = document.createDocumentFragment(), words = [];
+  chunk.text.split(/\s+/).forEach((w, i, arr) => {
+    const s = document.createElement("span");
+    s.className = "w"; s.textContent = w;
+    frag.appendChild(s); words.push(s);
+    if (i < arr.length - 1) frag.appendChild(document.createTextNode(" "));
+  });
+  chunk.el.textContent = "";
+  chunk.el.appendChild(frag);
+  chunk.words = words;
+  let t = 0;
+  chunk.cum = words.map(s => (t += s.textContent.length + 1, t));
+  chunk.tot = t;
+}
 
-function updateMeta() {
-  const r = state.record;
-  if (!r) return;
-  let age = "";
-  if (r.ts) {
-    const s = Math.max(0, (Date.now() - Date.parse(r.ts)) / 1000);
-    age = s < 60 ? `${s | 0}s ago` : s < 3600 ? `${(s / 60) | 0}m ago` : `${(s / 3600) | 0}h ago`;
+function recLabel(rec) {
+  const first = (rec.items || []).find(i => i.t === "chunk");
+  return rec.preview || (first ? first.text.slice(0, 90) : "");
+}
+
+/* ------------------------------ views ----------------------------- */
+function showLive() {
+  state.view = "live"; state.curSession = null;
+  document.querySelectorAll(".sess.sel").forEach(e => e.classList.remove("sel"));
+  $("navLive").classList.add("sel");
+  setCtx("Live — newest response on this machine");
+  const inner = $("inner"); inner.innerHTML = "";
+  if (!state.shown) {
+    const d = document.createElement("div"); d.id = "empty";
+    d.textContent = "No response yet — the newest reply from any project appears here the moment it finishes.";
+    inner.appendChild(d);
+  } else {
+    inner.appendChild(buildMessageCard(state.shown, {
+      who: "Claude", cls: "claude",
+      time: `${state.shown.project} · ${state.shown.session} · ${relTime(state.shown.ts)}`,
+      label: `[${state.shown.project}] ${recLabel(state.shown)}`,
+    }));
   }
-  $("meta").textContent = `${r.project} · ${r.session} · ${age}`;
-}
-setInterval(updateMeta, 5000);
-
-function updatePos() {
-  $("pos").textContent = state.chunks.length
-    ? `${Math.max(1, state.cur + 1)}/${state.chunks.length}` : "";
-}
-function updatePlayBtn() {
-  $("playBtn").textContent = (state.playing && !state.paused) ? "❚❚" : "▶";
-}
-
-// ---- audio fetch (with retry on rate limits) ----
-function cacheKey(cid) { return state.record.id + "|" + cid + "|" + $("voice").value; }
-
-function fetchChunk(idx) {
-  if (idx < 0 || idx >= state.chunks.length) return null;
-  const chunk = state.chunks[idx];
-  const key = cacheKey(chunk.id);
-  if (state.audioCache.has(key)) return state.audioCache.get(key);
-  const p = (async () => {
-    for (let t = 0; t < 5; t++) {
-      let r;
-      try {
-        r = await fetch("/tts", {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ rid: state.record.id, cid: chunk.id, voice: $("voice").value }),
-        });
-      } catch (e) { throw new Error("server unreachable"); }
-      if (r.ok) return URL.createObjectURL(await r.blob());
-      let msg = "TTS error " + r.status;
-      try { msg = (await r.json()).error || msg; } catch (e) {}
-      if (r.status === 429 || r.status >= 500) {
-        setStatus(`rate-limited/slow, retrying (${t + 1})…`);
-        await sleep(2200 * (t + 1));
-        continue;
-      }
-      throw new Error(msg);
+  if (state.history.length) {
+    const h4 = document.createElement("h4"); h4.className = "rec";
+    h4.textContent = "Recent responses"; inner.appendChild(h4);
+    for (const r of [...state.history].reverse()) {
+      const d = document.createElement("div"); d.className = "hitem";
+      const p = document.createElement("span"); p.className = "hp"; p.textContent = r.project;
+      const v = document.createElement("span"); v.className = "hv"; v.textContent = r.preview;
+      const t = document.createElement("span"); t.className = "ht"; t.textContent = relTime(r.ts);
+      d.append(p, v, t);
+      d.onclick = async () => {
+        try {
+          const rec = (await api("/record/" + encodeURIComponent(r.id))).record;
+          if (rec) { state.shown = rec; showLive(); $("main").scrollTop = 0; }
+        } catch (e) { setStatus("could not load response", true); }
+      };
+      inner.appendChild(d);
     }
-    throw new Error("TTS: gave up after retries");
-  })();
-  state.audioCache.set(key, p);
-  state.cacheOrder.push(key);
-  if (state.cacheOrder.length > 80) {
-    const old = state.cacheOrder.shift();
-    const oldP = state.audioCache.get(old);
-    state.audioCache.delete(old);
-    if (oldP) oldP.then(u => URL.revokeObjectURL(u)).catch(() => {});
   }
-  p.catch(() => { state.audioCache.delete(key); });
-  return p;
 }
 
-// ---- playback ----
-let playSeq = 0;   // invalidates in-flight advances when playback is restarted
+function buildMessageCard(rec, opts) {
+  const card = document.createElement("div");
+  card.className = "card msg" + (opts.cls === "you" ? " user" : "");
+  const head = document.createElement("div"); head.className = "chead";
+  const who = document.createElement("span");
+  who.className = "who " + opts.cls; who.textContent = opts.who;
+  const time = document.createElement("span"); time.className = "time";
+  time.textContent = opts.time;
+  const btn = document.createElement("button");
+  btn.className = "pbtn"; btn.textContent = "▶"; btn.title = "listen to this message";
+  head.append(who, time, btn);
+  card.appendChild(head);
+  const body = document.createElement("div"); body.className = "mbody";
+  card.appendChild(body);
+  rec._label = opts.label;
+  const chunks = renderItems(body, rec);
+  btn.onclick = () => activateRecord(rec.id, chunks, 0, opts.label);
+  if (player.rid === rec.id) rebind(chunks);   // view re-rendered mid-playback
+  return card;
+}
+
+async function showSession(dir, file) {
+  state.view = "session"; state.curSession = dir + "/" + file;
+  $("navLive").classList.remove("sel");
+  markSelectedSession();
+  const inner = $("inner");
+  inner.innerHTML = '<div class="loading">Loading conversation…</div>';
+  let payload;
+  try {
+    payload = (await api(`/session?dir=${encodeURIComponent(dir)}&file=${encodeURIComponent(file)}`)).session;
+  } catch (e) {
+    inner.innerHTML = '<div class="loading">Could not load this session.</div>';
+    return;
+  }
+  if (state.curSession !== dir + "/" + file) return;   // user navigated away
+  setCtx(payload.title);
+  inner.innerHTML = "";
+  const head = document.createElement("div"); head.className = "sesshead";
+  const h2 = document.createElement("h2"); h2.textContent = payload.title;
+  const sub = document.createElement("div"); sub.className = "sub";
+  const nUser = payload.messages.filter(m => m.role === "user").length;
+  const nAst = payload.messages.filter(m => m.role === "assistant").length;
+  sub.textContent = `${nUser} prompts · ${nAst} replies · last activity ${relTime(payload.mtime)}`;
+  head.append(h2, sub);
+  inner.appendChild(head);
+  for (const m of payload.messages) {
+    if (m.role === "tools") {
+      const d = document.createElement("div"); d.className = "tooldiv";
+      d.textContent = `⚙ ${m.n} tool call${m.n > 1 ? "s" : ""}`;
+      inner.appendChild(d);
+      continue;
+    }
+    const you = m.role === "user";
+    inner.appendChild(buildMessageCard(m, {
+      who: you ? "You" : "Claude",
+      cls: you ? "you" : "claude",
+      time: clockTime(m.ts),
+      label: recLabel(m),
+    }));
+  }
+  $("main").scrollTop = $("main").scrollHeight;   // newest at the bottom
+}
+
+/* --------------------------- sidebar ------------------------------ */
+async function loadProjects() {
+  try { state.projects = (await api("/projects")).projects; }
+  catch (e) { return; }
+  const box = $("projList"); box.innerHTML = "";
+  for (const p of state.projects) {
+    const proj = document.createElement("div"); proj.className = "proj";
+    proj.dataset.dir = p.dir;
+    const head = document.createElement("div"); head.className = "phead";
+    const ar = document.createElement("span"); ar.className = "arrow"; ar.textContent = "▶";
+    const nm = document.createElement("span"); nm.className = "pname";
+    nm.textContent = p.name; nm.title = p.cwd || p.dir;
+    const mt = document.createElement("span"); mt.className = "pmeta";
+    mt.textContent = `${p.sessions} · ${relTime(p.mtime)}`;
+    head.append(ar, nm, mt);
+    const list = document.createElement("div"); list.className = "plist";
+    proj.append(head, list);
+    head.onclick = async () => {
+      if (proj.classList.toggle("open") && !list.childElementCount) {
+        list.innerHTML = '<div class="sess"><div class="sm">loading…</div></div>';
+        try {
+          const sessions = (await api("/sessions?dir=" + encodeURIComponent(p.dir))).sessions;
+          list.innerHTML = "";
+          for (const s of sessions) {
+            const el = document.createElement("div"); el.className = "sess";
+            el.dataset.key = p.dir + "/" + s.file;
+            const t = document.createElement("div"); t.className = "st"; t.textContent = s.title;
+            const m = document.createElement("div"); m.className = "sm";
+            m.textContent = `${relTime(s.mtime)} · ${fmtSize(s.size)}`;
+            el.append(t, m);
+            el.onclick = () => { location.hash =
+              `#s/${encodeURIComponent(p.dir)}/${encodeURIComponent(s.file)}`;
+              if (window.innerWidth <= 760) $("side").classList.remove("open"); };
+            list.appendChild(el);
+          }
+          markSelectedSession();
+        } catch (e) { list.innerHTML = '<div class="sess"><div class="sm">failed to load</div></div>'; }
+      }
+    };
+    box.appendChild(proj);
+  }
+}
+function markSelectedSession() {
+  document.querySelectorAll(".sess").forEach(el =>
+    el.classList.toggle("sel", el.dataset.key === state.curSession));
+}
+$("reloadProj").onclick = loadProjects;
+$("navLive").onclick = () => { location.hash = "#live"; };
+$("menuBtn").onclick = () => $("side").classList.toggle("open");
+
+/* ====================== audio fetch + loader ====================== */
+function ck(rid, cid) { return rid + "|" + cid + "|" + $("voice").value; }
+function putCache(key, url) {
+  urlCache.set(key, url); urlOrder.push(key);
+  while (urlOrder.length > 250) {
+    const old = urlOrder.shift();
+    const u = urlCache.get(old);
+    if (u) { urlCache.delete(old); URL.revokeObjectURL(u); }
+  }
+}
+function sleepAbortable(ms, signal) {
+  return new Promise((res, rej) => {
+    const t = setTimeout(res, ms);
+    signal.addEventListener("abort",
+      () => { clearTimeout(t); rej({ aborted: true }); }, { once: true });
+  });
+}
+
+function fireFetch(rid, chunk, fromLoader) {
+  const key = ck(rid, chunk.id);
+  if (urlCache.has(key)) return Promise.resolve(urlCache.get(key));
+  if (inflight.has(key)) return inflight.get(key).promise;
+  const ctrl = new AbortController();
+  const entry = { ctrl, fromLoader, promise: null };
+  entry.promise = (async () => {
+    try {
+      for (let t = 0; t < 5; t++) {
+        let r;
+        try {
+          r = await fetch("/tts", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ rid, cid: chunk.id, voice: $("voice").value }),
+            signal: ctrl.signal,
+          });
+        } catch (e) {
+          if (ctrl.signal.aborted) throw { aborted: true };
+          throw new Error("server unreachable");
+        }
+        if (r.ok) {
+          const url = URL.createObjectURL(await r.blob());
+          putCache(key, url);
+          chunk.el.classList.add("ready");
+          chunk.el.classList.remove("failed");
+          updateBufferBar(); updateChip();
+          return url;
+        }
+        let msg = "TTS error " + r.status;
+        try { msg = (await r.json()).error || msg; } catch (e) {}
+        if (r.status === 429 || r.status >= 500) {
+          setStatus(`rate-limited — retrying (${t + 1})…`);
+          await sleepAbortable(2200 * (t + 1), ctrl.signal);
+          continue;
+        }
+        throw new Error(msg);
+      }
+      throw new Error("TTS: gave up after retries");
+    } catch (e) {
+      if (!e.aborted) chunk.el.classList.add("failed");
+      throw e;
+    } finally {
+      inflight.delete(key);
+      if (fromLoader) queueMicrotask(pump);
+    }
+  })();
+  entry.promise.catch(() => {});
+  inflight.set(key, entry);
+  return entry.promise;
+}
+
+function startLoader(fromIdx) {
+  cancelLoader(true);
+  if (!player.chunks.length) return;
+  loader.on = true; loader.rid = player.rid;
+  const n = player.chunks.length;
+  loader.order = [];
+  for (let i = fromIdx; i < n; i++) loader.order.push(i);
+  for (let i = 0; i < fromIdx; i++) loader.order.push(i);
+  pump();
+}
+function pump() {
+  if (!loader.on || loader.rid !== player.rid) { updateChip(); return; }
+  let active = 0;
+  for (const f of inflight.values()) if (f.fromLoader) active++;
+  while (active < CONC) {
+    const idx = loader.order.find(i => {
+      const c = player.chunks[i];
+      return c && !urlCache.has(ck(player.rid, c.id)) && !inflight.has(ck(player.rid, c.id));
+    });
+    if (idx === undefined) {
+      if (active === 0) loader.on = false;
+      break;
+    }
+    fireFetch(player.rid, player.chunks[idx], true).catch(e => {
+      if (!e.aborted) { loader.on = false; setStatus(e.message || "loading failed", true); updateChip(); }
+    });
+    active++;
+  }
+  updateChip();
+}
+function cancelLoader(silent) {
+  loader.on = false;
+  for (const f of inflight.values()) if (f.fromLoader) f.ctrl.abort();
+  if (!silent) updateChip();
+}
+function loadedCount() {
+  return player.chunks.filter(c => urlCache.has(ck(player.rid, c.id))).length;
+}
+let chipHideTimer = null;
+function updateChip() {
+  const chip = $("chip");
+  clearTimeout(chipHideTimer);
+  if (!player.chunks.length) { chip.hidden = true; return; }
+  const n = player.chunks.length, got = loadedCount();
+  chip.hidden = false; chip.classList.remove("done");
+  if (loader.on) {
+    $("chipSpin").hidden = false;
+    $("chipTxt").textContent = `loading ${got}/${n}`;
+    $("chipBtn").textContent = "✕ stop loading";
+    $("chipBtn").hidden = false;
+    $("chipBtn").onclick = () => cancelLoader();
+  } else if (got < n) {
+    $("chipSpin").hidden = true;
+    $("chipTxt").textContent = `${got}/${n} loaded`;
+    $("chipBtn").textContent = "⟳ load all";
+    $("chipBtn").hidden = false;
+    $("chipBtn").onclick = () => startLoader(Math.max(0, player.cur));
+  } else {
+    $("chipSpin").hidden = true;
+    $("chipTxt").textContent = "✓ all loaded";
+    $("chipBtn").hidden = true;
+    chip.classList.add("done");
+    chipHideTimer = setTimeout(() => { chip.hidden = true; }, 4000);
+  }
+}
+function repaintReady() {
+  for (const c of player.chunks) {
+    c.el.classList.toggle("ready", urlCache.has(ck(player.rid, c.id)));
+  }
+}
+
+/* ============================ playback ============================ */
+function activateRecord(rid, chunks, idx, label) {
+  if (player.rid !== rid) {
+    stopAll(true);
+    player.rid = rid; player.chunks = chunks; player.cur = -1;
+    player.label = label || "";
+    repaintReady();
+  } else if (player.chunks !== chunks) {
+    rebind(chunks);
+  }
+  $("nowLabel").textContent = player.label;
+  playFrom(idx);
+}
+function rebind(chunks) {   // same record re-rendered: swap in the new DOM
+  player.chunks = chunks;
+  repaintReady();
+  chunks.forEach((c, i) => {
+    c.el.classList.toggle("played", i < player.cur);
+    c.el.classList.toggle("playing", i === player.cur && player.mode !== "idle");
+  });
+}
 
 async function playFrom(idx) {
-  if (!state.record || !state.chunks.length) return;
-  const seq = ++playSeq;
-  player.pause();
-  stopCursor();
-  state.playing = true; state.paused = false;
-  clearBanner(); updatePlayBtn();
-  state.chunks.forEach((c, i) => c.el.classList.toggle("played", i < idx));
+  if (!player.chunks.length) return;
+  const seq = ++player.seq;
+  audio.pause(); stopCursor();
+  player.mode = "playing";
+  player.chunks.forEach((c, i) => {
+    c.el.classList.toggle("played", i < idx);
+    c.el.classList.remove("playing");
+  });
+  clearBanner(); updateButtons();
+  if (!loader.on || loader.rid !== player.rid) startLoader(idx);
   advance(idx, seq);
 }
 
 async function advance(idx, seq) {
-  if (seq !== playSeq) return;
-  if (idx >= state.chunks.length) { finish(); return; }
-  state.cur = idx; updatePos(); highlight(idx);
-  setStatus("synthesizing…");
-  let url;
-  try { url = await fetchChunk(idx); }
-  catch (e) {
-    if (seq !== playSeq) return;
-    setStatus("");
-    banner("⚠ " + e.message, null, true);
-    state.playing = false; updatePlayBtn();
-    return;
+  if (seq !== player.seq) return;
+  if (idx >= player.chunks.length) { finishPlayback(); return; }
+  player.cur = idx;
+  const chunk = player.chunks[idx];
+  player.chunks.forEach(c => c.el.classList.remove("playing"));
+  chunk.el.classList.add("playing");
+  chunk.el.scrollIntoView({ behavior: "smooth", block: "center" });
+  updatePos();
+  const key = ck(player.rid, chunk.id);
+  let url = urlCache.get(key);
+  if (!url) {
+    setStatus("synthesizing…");
+    try {
+      url = await (inflight.get(key)?.promise || fireFetch(player.rid, chunk, false));
+    } catch (e) {
+      if (seq !== player.seq) return;
+      if (e.aborted) { setStatus("loading stopped — press ▶ to continue"); }
+      else { setStatus(e.message || "TTS failed", true); }
+      player.mode = "idle"; updateButtons();
+      return;
+    }
   }
-  if (seq !== playSeq) return;
-  if (idx + 1 < state.chunks.length) fetchChunk(idx + 1).catch(() => {});
-  player.src = url;
-  player.playbackRate = parseFloat($("speed").value);
-  player.onended = () => {
-    state.chunks[idx].el.classList.add("played");
+  if (seq !== player.seq) return;
+  audio.src = url;
+  audio.playbackRate = parseFloat($("speed").value);
+  audio.onended = () => {
+    chunk.el.classList.add("played");
+    chunk.el.classList.remove("playing");
     advance(idx + 1, seq);
   };
-  try { await player.play(); }
+  try { await audio.play(); }
   catch (e) {
-    if (seq !== playSeq) return;
-    setStatus("");
-    banner("🔇 Browser blocked audio — click here or press ▶ once", () => playFrom(idx));
-    state.playing = false; updatePlayBtn();
+    if (seq !== player.seq) return;
+    banner("🔇 Browser blocked audio — click here once to allow it", () => playFrom(idx));
+    player.mode = "idle"; updateButtons();
     return;
   }
   setStatus("");
-  startCursor(idx);
+  ensureWords(chunk);
+  startCursor(idx, seq);
 }
 
-function pause() { state.paused = true; player.pause(); updatePlayBtn(); }
-function resume() { state.paused = false; player.play().catch(() => {}); updatePlayBtn(); }
-function stop() {
-  playSeq++;
-  player.pause(); player.removeAttribute("src");
-  state.playing = false; state.paused = false;
-  stopCursor(); clearHighlights(); updatePlayBtn();
+function togglePlay() {
+  if (player.mode === "playing") {
+    audio.pause(); player.mode = "paused";
+  } else if (player.mode === "paused") {
+    audio.play().catch(() => {}); player.mode = "playing";
+  } else if (player.chunks.length) {
+    playFrom(player.cur >= 0 ? player.cur : 0);
+  }
+  updateButtons();
 }
-function finish() {
-  state.playing = false; state.paused = false; state.cur = -1;
-  stopCursor(); clearHighlights(); updatePlayBtn(); updatePos();
-  setStatus("done");
+function stopAll(silent) {
+  player.seq++;
+  audio.pause(); audio.removeAttribute("src");
+  player.mode = "idle";
+  stopCursor();
+  player.chunks.forEach(c => c.el.classList.remove("playing"));
+  cancelLoader(true);
+  if (!silent) { updateButtons(); updateChip(); setStatus("stopped"); }
+}
+function finishPlayback() {
+  player.mode = "idle"; player.cur = -1;
+  stopCursor();
+  player.chunks.forEach(c => c.el.classList.remove("playing"));
+  updateButtons(); updatePos(); setStatus("done ✓");
+}
+function updateButtons() {
+  $("playBtn").textContent = player.mode === "playing" ? "❚❚" : "▶";
+}
+function updatePos() {
+  $("pos").textContent = player.chunks.length && player.cur >= 0
+    ? `${player.cur + 1}/${player.chunks.length}` : "";
 }
 
-$("playBtn").onclick = () => {
-  if (state.playing && !state.paused) pause();
-  else if (state.playing && state.paused) resume();
-  else playFrom(state.cur >= 0 && state.cur < state.chunks.length ? state.cur : 0);
-};
-$("prevBtn").onclick = () => { if (state.cur > 0) playFrom(state.cur - 1); };
-$("nextBtn").onclick = () => { if (state.cur < state.chunks.length - 1) playFrom(state.cur + 1); };
+$("playBtn").onclick = togglePlay;
+$("stopBtn").onclick = () => stopAll();
+$("prevBtn").onclick = () => { if (player.cur > 0) playFrom(player.cur - 1); };
+$("nextBtn").onclick = () => {
+  if (player.cur < player.chunks.length - 1) playFrom(player.cur + 1); };
 document.addEventListener("keydown", e => {
   if (["SELECT", "INPUT", "TEXTAREA"].includes(document.activeElement.tagName)) return;
-  if (e.code === "Space") { e.preventDefault(); $("playBtn").onclick(); }
-  if (e.code === "ArrowLeft") $("prevBtn").onclick();
-  if (e.code === "ArrowRight") $("nextBtn").onclick();
+  if (e.code === "Space") { e.preventDefault(); togglePlay(); }
+  else if (e.code === "ArrowLeft") $("prevBtn").onclick();
+  else if (e.code === "ArrowRight") $("nextBtn").onclick();
+  else if (e.code === "Escape") {
+    if ($("modal").classList.contains("open")) $("modal").classList.remove("open");
+    else $("side").classList.remove("open");
+  }
 });
 
-// ---- cursor ----
-function clearHighlights() {
-  document.querySelectorAll(".chunk.active").forEach(el => el.classList.remove("active"));
-  document.querySelectorAll(".w.now").forEach(el => el.classList.remove("now"));
+/* ------------------------- progress bar --------------------------- */
+function weights() { return player.chunks.map(c => c.text.length + 1); }
+function updateBufferBar() {
+  if (!player.chunks.length) { $("barBuf").style.width = $("barFill").style.width = "0"; return; }
+  const w = weights(), total = w.reduce((a, b) => a + b, 0);
+  let buf = 0;
+  player.chunks.forEach((c, i) => { if (urlCache.has(ck(player.rid, c.id))) buf += w[i]; });
+  $("barBuf").style.width = (100 * buf / total).toFixed(1) + "%";
 }
-function highlight(idx) {
-  clearHighlights();
-  const c = state.chunks[idx];
-  if (!c) return;
-  c.el.classList.add("active");
-  c.el.scrollIntoView({ behavior: "smooth", block: "center" });
+function updateFill(frac) {
+  if (!player.chunks.length) { $("barFill").style.width = "0"; return; }
+  const w = weights(), total = w.reduce((a, b) => a + b, 0);
+  let done = 0;
+  for (let i = 0; i < player.cur; i++) done += w[i];
+  if (player.cur >= 0) done += (frac || 0) * w[player.cur];
+  $("barFill").style.width = (100 * done / total).toFixed(1) + "%";
 }
-let curWordEl = null;
-function startCursor(idx) {
+$("bar").onclick = e => {
+  if (!player.chunks.length) return;
+  const rect = $("bar").getBoundingClientRect();
+  const frac = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+  const w = weights(), total = w.reduce((a, b) => a + b, 0);
+  let acc = 0, target = frac * total, idx = 0;
+  for (let i = 0; i < w.length; i++) { acc += w[i]; if (acc >= target) { idx = i; break; } }
+  playFrom(idx);
+};
+
+/* ---------------------------- cursor ------------------------------ */
+function startCursor(idx, seq) {
   stopCursor();
-  const c = state.chunks[idx];
   const tick = () => {
-    if (!state.playing || state.cur !== idx) return;
-    const dur = player.duration;
-    if (dur && isFinite(dur)) {
-      const frac = Math.min(0.999, player.currentTime / dur);
+    if (seq !== player.seq || player.cur !== idx) return;
+    const c = player.chunks[idx];
+    if (c && c.words && audio.duration && isFinite(audio.duration)) {
+      const frac = Math.min(0.999, audio.currentTime / audio.duration);
       const target = frac * c.tot;
       let wi = c.cum.findIndex(v => v >= target);
       if (wi < 0) wi = c.words.length - 1;
@@ -420,54 +887,19 @@ function startCursor(idx) {
         if (curWordEl) curWordEl.classList.remove("now");
         el.classList.add("now"); curWordEl = el;
       }
-      // overall progress: finished chunks + fraction of current, by char weight
-      const totals = state.chunks.map(ch => ch.tot);
-      const done = totals.slice(0, idx).reduce((a, b) => a + b, 0) + frac * c.tot;
-      const all = totals.reduce((a, b) => a + b, 0);
-      $("progFill").style.width = (100 * done / all).toFixed(1) + "%";
+      updateFill(frac);
     }
-    state.rafId = requestAnimationFrame(tick);
+    rafId = requestAnimationFrame(tick);
   };
-  state.rafId = requestAnimationFrame(tick);
+  rafId = requestAnimationFrame(tick);
 }
 function stopCursor() {
-  if (state.rafId) cancelAnimationFrame(state.rafId);
-  state.rafId = null;
+  if (rafId) cancelAnimationFrame(rafId);
+  rafId = null;
   if (curWordEl) { curWordEl.classList.remove("now"); curWordEl = null; }
 }
 
-// ---- history ----
-$("histBtn").onclick = async () => {
-  const h = $("hist");
-  if (h.classList.contains("open")) { h.classList.remove("open"); return; }
-  const list = (await (await fetch("/history")).json()).history.reverse();
-  const box = $("histList"); box.innerHTML = "";
-  for (const r of list) {
-    const d = document.createElement("div");
-    d.className = "hitem"; d.dataset.rid = r.id;
-    const when = r.ts ? new Date(r.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
-    d.innerHTML = `<div class="top">${esc(r.project)} · ${esc(r.session)} · ${when}</div>
-                   <div class="pv">${esc(r.preview)}…</div>`;
-    d.onclick = async () => {
-      const rec = (await (await fetch("/record/" + encodeURIComponent(r.id))).json()).record;
-      if (rec) { render(rec); h.classList.remove("open"); }
-    };
-    box.appendChild(d);
-  }
-  markCurrentHistory();
-  h.classList.add("open");
-};
-document.addEventListener("click", e => {
-  const h = $("hist");
-  if (h.classList.contains("open") && !h.contains(e.target) && e.target.id !== "histBtn")
-    h.classList.remove("open");
-});
-function markCurrentHistory() {
-  document.querySelectorAll(".hitem").forEach(el =>
-    el.classList.toggle("cur", state.record && el.dataset.rid === state.record.id));
-}
-
-// ---- settings modal / API key ----
+/* ======================= settings / API key ======================= */
 let keyIsSet = false;
 function openSettings() {
   $("keyInput").value = "";
@@ -481,15 +913,13 @@ $("keyCancel").onclick = () => $("modal").classList.remove("open");
 $("modal").onclick = e => { if (e.target.id === "modal") $("modal").classList.remove("open"); };
 $("keyInput").onkeydown = e => { if (e.key === "Enter") $("keySave").onclick(); };
 $("keySave").onclick = async () => {
-  const key = $("keyInput").value.trim();
-  const msg = $("keyMsg");
+  const key = $("keyInput").value.trim(), msg = $("keyMsg");
   if (!key) { msg.textContent = "paste a key first"; msg.className = "err"; return; }
   msg.textContent = "saving…"; msg.className = "";
   try {
-    const r = await fetch("/config", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ api_key: key }),
-    });
+    const r = await fetch("/config", { method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ api_key: key }) });
     const j = await r.json();
     if (!r.ok) { msg.textContent = j.error || ("error " + r.status); msg.className = "err"; return; }
     keyIsSet = true;
@@ -500,45 +930,92 @@ $("keySave").onclick = async () => {
   } catch (e) { msg.textContent = "server unreachable"; msg.className = "err"; }
 };
 
-// ---- live events ----
-function onNewResponse(record, isUpdate) {
-  const sameShown = state.record && state.record.id === record.id;
-  if (state.playing && !sameShown) {
-    if (settings.autoplay) { render(record); playFrom(0); }
-    else banner("🆕 New response — click to play", () => { render(record); playFrom(0); });
+/* ========================== live events =========================== */
+function onNewResponse(record) {
+  state.latest = record;
+  const i = state.history.findIndex(h => h.id === record.id);
+  const light = { id: record.id, ts: record.ts, project: record.project,
+                  session: record.session, preview: record.preview };
+  if (i >= 0) state.history[i] = light; else state.history.push(light);
+  if (state.history.length > 50) state.history.shift();
+
+  const playIt = () => { state.shown = record;
+    if (state.view !== "live") location.hash = "#live"; else showLive();
+    // showLive just re-rendered; the first card is the shown record
+    setTimeout(() => {
+      const btn = document.querySelector(".card .pbtn");
+      if (btn) btn.click();
+    }, 30);
+  };
+
+  if (settings.autoplay && state.view === "live" && player.mode !== "playing") {
+    playIt();
     return;
   }
-  if (state.playing && sameShown) return;  // extended while playing; let it finish
-  render(record);
-  if (settings.autoplay) playFrom(0);
-  else banner("New response loaded — press ▶ or space", () => playFrom(0));
+  if (player.mode === "playing" || player.mode === "paused") {
+    banner(`🆕 New response in ${record.project} — click to play`, playIt);
+    return;
+  }
+  if (state.view === "live") {
+    state.shown = record; showLive();
+    if (settings.autoplay) { playIt(); return; }
+    banner("New response loaded — press ▶ or space", () => {
+      const btn = document.querySelector(".card .pbtn");
+      if (btn) btn.click();
+    });
+  } else {
+    banner(`🆕 New response in ${record.project} — click to open`, playIt);
+  }
 }
 
-function connect() {
+function connectSSE() {
   const es = new EventSource("/events");
   es.onopen = () => $("dot").className = "on";
   es.onerror = () => $("dot").className = "err";
   es.onmessage = e => {
     const m = JSON.parse(e.data);
     if (m.type === "hello") {
-      if (m.record && (!state.record || state.record.id !== m.record.id)) render(m.record);
+      if (m.record && !state.latest) {
+        state.latest = m.record;
+        if (!state.shown) { state.shown = m.record; if (state.view === "live") showLive(); }
+      }
       return;
     }
-    if (m.type === "response" && m.record) onNewResponse(m.record, m.update);
+    if (m.type === "response" && m.record) onNewResponse(m.record);
   };
 }
 
-// ---- init ----
+/* ============================ routing ============================= */
+function route() {
+  const h = location.hash;
+  if (h.startsWith("#s/")) {
+    const parts = h.slice(3).split("/");
+    if (parts.length >= 2) {
+      showSession(decodeURIComponent(parts[0]), decodeURIComponent(parts[1]));
+      return;
+    }
+  }
+  showLive();
+}
+window.onhashchange = route;
+
+/* ============================== init ============================== */
 (async () => {
   try {
-    const h = await (await fetch("/health")).json();
-    $("voice").value = settings.voice || h.voice || "Kore";
-    if (!$("voice").value) $("voice").value = "Kore";
+    const h = await api("/health");
     keyIsSet = h.key_set;
-    if (!h.key_set)
-      banner("⚠ No Gemini API key yet — click here to set it", openSettings, true);
+    $("voice").value = localStorage.spk_voice || h.voice || "Zephyr";
+    if ($("voice").selectedIndex < 0) $("voice").value = "Zephyr";
+    if (!h.key_set) banner("⚠ No Gemini API key yet — click here to set it", openSettings, true);
   } catch (e) {}
-  connect();
+  try {
+    const [lat, hist] = await Promise.all([api("/latest"), api("/history")]);
+    state.latest = lat.record; state.shown = lat.record;
+    state.history = hist.history || [];
+  } catch (e) {}
+  route();
+  loadProjects();
+  connectSSE();
 })();
 </script>
 </body>

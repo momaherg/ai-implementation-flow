@@ -20,6 +20,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -54,12 +55,11 @@ CFG = {
     "claude_dir": Path(os.environ.get(
         "SPEAKER_CLAUDE_DIR", str(Path.home() / ".claude" / "projects"))),
     "model": os.environ.get("SPEAKER_TTS_MODEL", "gemini-3.1-flash-tts-preview"),
-    "voice": os.environ.get("SPEAKER_VOICE", "Kore"),
+    "voice": os.environ.get("SPEAKER_VOICE", "Zephyr"),
     "api_key": os.environ.get("GEMINI_API_KEY", ""),
     "token": os.environ.get("SPEAKER_TOKEN", ""),
     "warm": os.environ.get("SPEAKER_WARM", "1").lower() not in ("0", "false", ""),
     "pcm_rate": int(os.environ.get("SPEAKER_PCM_RATE", "24000")),
-    "api_revision": os.environ.get("SPEAKER_API_REVISION", "2026-05-20"),
     "style": os.environ.get("SPEAKER_STYLE", ""),
     "cache_dir": Path(os.environ.get(
         "SPEAKER_CACHE", str(Path.home() / ".cache" / "claude-speaker"))),
@@ -268,14 +268,274 @@ def make_record(raw):
     }
 
 
+# ------------------------------------------------------- session browsing ----
+
+_SAFE_NAME = re.compile(r"^[A-Za-z0-9._\-]+$")
+_browse_lock = threading.Lock()
+_meta_cache = {}                 # small titles/cwd cache, keyed by path
+_session_cache = OrderedDict()   # path -> ((mtime, size), payload)
+SESSION_CACHE_MAX = 8
+
+
+def _safe_project_dir(name):
+    if not name or not _SAFE_NAME.match(name):
+        return None
+    d = CFG["claude_dir"] / name
+    try:
+        if d.is_dir() and d.parent.resolve() == CFG["claude_dir"].resolve():
+            return d
+    except OSError:
+        pass
+    return None
+
+
+def _first_json_lines(path, max_bytes=65536, max_lines=80):
+    out = []
+    try:
+        with open(path, "rb") as f:
+            data = f.read(max_bytes)
+    except OSError:
+        return out
+    for bline in data.split(b"\n")[:max_lines]:
+        try:
+            out.append(json.loads(bline.decode("utf-8", "replace")))
+        except ValueError:
+            continue
+    return out
+
+
+def _clean_user_text(text):
+    text = re.sub(r"<system-reminder>.*?</system-reminder>", "", text, flags=re.S)
+    text = re.sub(r"<local-command-stdout>.*?</local-command-stdout>", "", text,
+                  flags=re.S)
+    if "<command-name>" in text:
+        name = re.search(r"<command-name>(.*?)</command-name>", text, re.S)
+        args = re.search(r"<command-args>(.*?)</command-args>", text, re.S)
+        text = ((name.group(1).strip() if name else "")
+                + (" " + args.group(1).strip()
+                   if args and args.group(1).strip() else ""))
+    return text.strip()
+
+
+def _user_text(obj):
+    """Extract the human-typed text of a user line; None for meta/tool noise."""
+    if obj.get("isMeta"):
+        return None
+    msg = obj.get("message") or {}
+    c = msg.get("content")
+    if isinstance(c, str):
+        text = c
+    elif isinstance(c, list):
+        text = "\n\n".join(b.get("text", "") for b in c
+                           if isinstance(b, dict) and b.get("type") == "text")
+    else:
+        return None
+    return _clean_user_text(text) or None
+
+
+def list_projects():
+    out = []
+    try:
+        dirs = [d for d in CFG["claude_dir"].iterdir() if d.is_dir()]
+    except OSError:
+        return out
+    for d in dirs:
+        try:
+            files = list(d.glob("*.jsonl"))
+            if not files:
+                continue
+            newest = max(f.stat().st_mtime for f in files)
+        except OSError:
+            continue
+        key = (newest, len(files))
+        with _browse_lock:
+            hit = _meta_cache.get(str(d))
+        if hit and hit[0] == key:
+            cwd = hit[1]
+        else:
+            cwd = ""
+            try:
+                by_age = sorted(files, key=lambda p: p.stat().st_mtime,
+                                reverse=True)
+            except OSError:
+                by_age = files
+            for p in by_age[:2]:
+                for obj in _first_json_lines(p, 16384, 10):
+                    if obj.get("cwd"):
+                        cwd = obj["cwd"]
+                        break
+                if cwd:
+                    break
+            with _browse_lock:
+                _meta_cache[str(d)] = (key, cwd)
+        name = os.path.basename(cwd.rstrip("/")) if cwd else d.name.lstrip("-")
+        out.append({"dir": d.name, "name": name or d.name, "cwd": cwd,
+                    "sessions": len(files), "mtime": newest})
+    out.sort(key=lambda p: -p["mtime"])
+    return out
+
+
+def list_sessions(d):
+    out = []
+    for f in d.glob("*.jsonl"):
+        try:
+            st = f.stat()
+        except OSError:
+            continue
+        key = (st.st_mtime, st.st_size)
+        with _browse_lock:
+            hit = _meta_cache.get(str(f))
+        if hit and hit[0] == key:
+            title = hit[1]
+        else:
+            title, first_user, first_cmd = "", "", ""
+            for obj in _first_json_lines(f):
+                if obj.get("type") == "summary" and obj.get("summary"):
+                    title = obj["summary"]
+                elif (not first_user and obj.get("type") == "user"
+                      and not obj.get("isSidechain")):
+                    t = _user_text(obj)
+                    if t:
+                        t = re.sub(r"\s+", " ", t)
+                        if t.startswith("/") and not first_cmd:
+                            first_cmd = t   # slash command — weak title
+                        elif not t.startswith("/"):
+                            first_user = t
+            title = (title or first_user or first_cmd or f.stem)[:120]
+            with _browse_lock:
+                _meta_cache[str(f)] = (key, title)
+                if len(_meta_cache) > 2000:
+                    _meta_cache.clear()
+        out.append({"file": f.stem, "title": title,
+                    "mtime": st.st_mtime, "size": st.st_size})
+    out.sort(key=lambda s: -s["mtime"])
+    return out
+
+
+def parse_session(d, stem):
+    """Full conversation of one session: user + assistant messages in order,
+    with tool-call runs collapsed into {'role':'tools','n':N} dividers."""
+    path = d / (stem + ".jsonl")
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    ck = (st.st_mtime, st.st_size)
+    with _browse_lock:
+        hit = _session_cache.get(str(path))
+        if hit and hit[0] == ck:
+            _session_cache.move_to_end(str(path))
+            return hit[1]
+
+    msgs, title, first_user = [], "", ""
+    pend_tools = 0
+    cur = None   # merging assistant lines that share message.id
+
+    def flush_tools():
+        nonlocal pend_tools
+        if pend_tools:
+            msgs.append({"role": "tools", "n": pend_tools})
+            pend_tools = 0
+
+    def close_cur():
+        nonlocal cur, pend_tools
+        if not cur:
+            return
+        text = "\n\n".join(cur["texts"]).strip()
+        if text:
+            flush_tools()
+            msgs.append({"role": "assistant", "id": cur["mid"],
+                         "ts": cur["ts"], "items": prepare(text)})
+        pend_tools += cur["tools"]
+        cur = None
+
+    try:
+        with open(path, "rb") as f:
+            for bline in f:
+                try:
+                    obj = json.loads(bline.decode("utf-8", "replace"))
+                except ValueError:
+                    continue
+                if obj.get("isSidechain"):
+                    continue
+                t = obj.get("type")
+                if t == "summary":
+                    title = obj.get("summary") or title
+                    continue
+                if t == "assistant":
+                    msg = obj.get("message") or {}
+                    if msg.get("model") == "<synthetic>":
+                        continue
+                    content = msg.get("content")
+                    if not isinstance(content, list):
+                        continue
+                    mid = msg.get("id") or obj.get("uuid") or ""
+                    if cur and cur["mid"] != mid:
+                        close_cur()
+                    if cur is None:
+                        cur = {"mid": mid, "texts": [], "tools": 0,
+                               "ts": obj.get("timestamp") or ""}
+                    cur["texts"] += [b.get("text", "") for b in content
+                                     if isinstance(b, dict)
+                                     and b.get("type") == "text"
+                                     and (b.get("text") or "").strip()]
+                    cur["tools"] += sum(1 for b in content
+                                        if isinstance(b, dict)
+                                        and b.get("type") == "tool_use")
+                    continue
+                close_cur()   # any other line type ends the assistant group
+                if t == "user":
+                    text = _user_text(obj)
+                    if text:
+                        flush_tools()
+                        if not first_user:
+                            first_user = re.sub(r"\s+", " ", text)
+                        msgs.append({"role": "user",
+                                     "id": obj.get("uuid") or "",
+                                     "ts": obj.get("timestamp") or "",
+                                     "items": prepare(text)})
+    except OSError:
+        return None
+    close_cur()
+    flush_tools()
+
+    payload = {"file": stem, "title": (title or first_user or stem)[:120],
+               "mtime": st.st_mtime, "messages": msgs}
+    with _browse_lock:
+        _session_cache[str(path)] = (ck, payload)
+        _session_cache.move_to_end(str(path))
+        while len(_session_cache) > SESSION_CACHE_MAX:
+            _session_cache.popitem(last=False)
+    return payload
+
+
 # ------------------------------------------------------------------- bus ----
+
+REGISTRY_MAX = 4000
+
 
 class Bus:
     def __init__(self):
         self.lock = threading.Lock()
         self.history = []          # oldest -> newest, records with items
+        self.registry = OrderedDict()   # rid -> record-ish {'id','items',...}
         self.clients = []          # SSE client queues
         self.started = time.time()
+
+    def _register_locked(self, rec):
+        self.registry[rec["id"]] = rec
+        self.registry.move_to_end(rec["id"])
+        while len(self.registry) > REGISTRY_MAX:
+            self.registry.popitem(last=False)
+
+    def register_items(self, rid, items):
+        """Make a browsed message playable via /tts."""
+        with self.lock:
+            existing = self.registry.get(rid)
+            if existing is None or "text" not in existing:
+                self._register_locked({"id": rid, "items": items})
+            else:
+                self.registry.move_to_end(rid)
 
     def publish(self, raw, live=True):
         record = make_record(raw)
@@ -291,6 +551,7 @@ class Bus:
             if not updated:
                 self.history.append(record)
                 del self.history[:-HISTORY_MAX]
+            self._register_locked(record)
             clients = list(self.clients)
         if live:
             event = {"type": "response", "update": updated, "record": record}
@@ -318,10 +579,10 @@ class Bus:
 
     def get(self, rid):
         with self.lock:
-            for r in self.history:
-                if r["id"] == rid:
-                    return r
-        return None
+            r = self.registry.get(rid)
+            if r is not None:
+                self.registry.move_to_end(rid)
+            return r
 
     def light_history(self):
         with self.lock:
@@ -483,62 +744,75 @@ def _pcm_to_wav(pcm, rate, channels=1, width=2):
     return header + pcm
 
 
-def _find_audio_b64(obj):
-    """Locate base64 audio in the API response, tolerating layout variants."""
+def _parse_audio_mime(mime):
+    """'audio/L16;codec=pcm;rate=24000' -> (bits_per_sample, rate)."""
+    bits, rate = 16, CFG["pcm_rate"]
+    for param in (mime or "").split(";"):
+        param = param.strip().lower()
+        if param.startswith("rate="):
+            try:
+                rate = int(param.split("=", 1)[1])
+            except (ValueError, IndexError):
+                pass
+        elif param.startswith("audio/l"):
+            try:
+                bits = int(param[7:])
+            except ValueError:
+                pass
+    return bits, rate
+
+
+def _find_inline_audio(payload):
+    """Collect base64 audio parts + mime from a generateContent response."""
+    datas, mime = [], ""
     try:
-        return obj["output_audio"]["data"]
-    except (KeyError, TypeError):
-        pass
-    try:
-        return obj["candidates"][0]["content"]["parts"][0]["inlineData"]["data"]
+        parts = payload["candidates"][0]["content"]["parts"]
     except (KeyError, IndexError, TypeError):
-        pass
-    best = [None]
+        parts = []
+    for p in parts or []:
+        d = (p or {}).get("inlineData") or {}
+        if d.get("data"):
+            datas.append(d["data"])
+            mime = mime or d.get("mimeType", "")
+    if datas:
+        return datas, mime
+    # tolerant fallback: deep-scan for the largest data blob
+    best = [None, ""]
 
     def walk(o):
         if isinstance(o, dict):
-            for k, v in o.items():
-                if k == "data" and isinstance(v, str) and len(v) > 1000:
-                    if best[0] is None or len(v) > len(best[0]):
-                        best[0] = v
-                else:
-                    walk(v)
+            data = o.get("data")
+            if isinstance(data, str) and len(data) > 1000 and \
+                    (best[0] is None or len(data) > len(best[0])):
+                best[0] = data
+                best[1] = o.get("mimeType") or o.get("mime_type") or ""
+            for v in o.values():
+                walk(v)
         elif isinstance(o, list):
             for v in o:
                 walk(v)
 
-    walk(obj)
-    return best[0]
+    walk(payload)
+    return ([best[0]] if best[0] else []), best[1]
 
 
 def _gemini_call(text, voice):
-    model = CFG["model"]
     if CFG["style"]:
         text = CFG["style"].rstrip() + " " + text
-    if "2.5" in model:
-        # legacy generateContent-style TTS API
-        url = (f"https://generativelanguage.googleapis.com/v1beta/models/"
-               f"{model}:generateContent")
-        body = {
-            "contents": [{"parts": [{"text": text}]}],
-            "generationConfig": {
-                "responseModalities": ["AUDIO"],
-                "speechConfig": {"voiceConfig": {
-                    "prebuiltVoiceConfig": {"voiceName": voice}}},
-            },
-        }
-    else:
-        url = "https://generativelanguage.googleapis.com/v1beta/interactions"
-        body = {
-            "model": model,
-            "input": text,
-            "response_format": {"type": "audio"},
-            "generation_config": {"speech_config": [{"voice": voice}]},
-        }
+    url = (f"https://generativelanguage.googleapis.com/v1beta/models/"
+           f"{CFG['model']}:generateContent")
+    body = {
+        "contents": [{"role": "user", "parts": [{"text": text}]}],
+        "generationConfig": {
+            "temperature": 1,
+            "responseModalities": ["AUDIO"],
+            "speechConfig": {"voiceConfig": {
+                "prebuiltVoiceConfig": {"voiceName": voice}}},
+        },
+    }
     req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={
         "Content-Type": "application/json",
         "x-goog-api-key": CFG["api_key"],
-        "Api-Revision": CFG["api_revision"],
     })
     try:
         with urllib.request.urlopen(req, timeout=120) as resp:
@@ -554,11 +828,15 @@ def _gemini_call(text, voice):
                        status=e.code if e.code in (429, 400, 401, 403) else 502)
     except URLError as e:
         raise TTSError(f"cannot reach Gemini API: {e.reason}", status=502)
-    b64 = _find_audio_b64(payload)
-    if not b64:
+    datas, mime = _find_inline_audio(payload)
+    if not datas:
         raise TTSError("no audio in Gemini response: "
                        + json.dumps(payload)[:300], status=502)
-    return _pcm_to_wav(base64.b64decode(b64), CFG["pcm_rate"])
+    raw = b"".join(base64.b64decode(d) for d in datas)
+    if "wav" in (mime or "").lower():
+        return raw
+    bits, rate = _parse_audio_mime(mime)
+    return _pcm_to_wav(raw, rate, width=max(1, bits // 8))
 
 
 def tts_cached(text, voice):
@@ -690,7 +968,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self._authed():
             return self._json({"error": "unauthorized"}, 401)
-        path = urllib.parse.urlparse(self.path).path
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+        q = urllib.parse.parse_qs(parsed.query)
         try:
             if path == "/":
                 page = (SCRIPT_DIR / "index.html").read_bytes()
@@ -711,6 +991,25 @@ class Handler(BaseHTTPRequestHandler):
                 if not rec:
                     return self._json({"error": "not found"}, 404)
                 return self._json({"record": rec})
+            if path == "/projects":
+                return self._json({"projects": list_projects()})
+            if path == "/sessions":
+                d = _safe_project_dir(q.get("dir", [""])[0])
+                if not d:
+                    return self._json({"error": "bad project"}, 400)
+                return self._json({"dir": d.name, "sessions": list_sessions(d)})
+            if path == "/session":
+                d = _safe_project_dir(q.get("dir", [""])[0])
+                stem = q.get("file", [""])[0]
+                if not d or not _SAFE_NAME.match(stem or ""):
+                    return self._json({"error": "bad session"}, 400)
+                payload = parse_session(d, stem)
+                if payload is None:
+                    return self._json({"error": "not found"}, 404)
+                for m in payload["messages"]:
+                    if m.get("id") and m.get("items"):
+                        self.bus.register_items(m["id"], m["items"])
+                return self._json({"session": payload})
             if path == "/events":
                 return self._sse()
             if path == "/favicon.ico":
