@@ -1,0 +1,545 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Claude Speaker</title>
+<style>
+  :root {
+    --bg: #0e1116; --panel: #161b22; --border: #262d38;
+    --fg: #d5dbe4; --dim: #7d8590; --accent: #e8905a; --accent2: #f0b429;
+    --chunk-bg: rgba(232, 144, 90, .10); --word-bg: rgba(240, 180, 41, .35);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body {
+    background: var(--bg); color: var(--fg);
+    font: 16px/1.65 -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+    display: flex; flex-direction: column;
+  }
+  header {
+    display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+    padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--border);
+  }
+  .brand { font-weight: 700; white-space: nowrap; }
+  #dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+         background: #666; margin-left: 6px; vertical-align: middle; }
+  #dot.on { background: #3fb950; } #dot.err { background: #d29922; }
+  #meta { color: var(--dim); font-size: 13px; flex: 1; min-width: 140px;
+          overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  header select, header button.hbtn {
+    background: var(--bg); color: var(--fg); border: 1px solid var(--border);
+    border-radius: 6px; padding: 4px 8px; font-size: 13px; cursor: pointer;
+  }
+  label.tog { display: flex; align-items: center; gap: 5px; font-size: 13px;
+              color: var(--dim); cursor: pointer; white-space: nowrap; user-select: none; }
+  label.tog input { accent-color: var(--accent); }
+
+  #banner {
+    display: none; padding: 8px 16px; font-size: 14px; cursor: pointer;
+    background: #2d2410; color: var(--accent2); border-bottom: 1px solid var(--border);
+  }
+  #banner.show { display: block; }
+  #banner.error { background: #3d1a1a; color: #ff9c9c; }
+
+  #wrap { flex: 1; overflow-y: auto; display: flex; }
+  main { max-width: 860px; margin: 0 auto; padding: 28px 24px 140px; width: 100%; }
+  #empty { color: var(--dim); text-align: center; margin-top: 12vh; }
+
+  .blk { margin: 0 0 14px; }
+  .blk.h { font-weight: 700; font-size: 1.12em; margin-top: 20px; }
+  .blk.li { padding-left: 22px; position: relative; margin-bottom: 6px; }
+  .blk.li::before { content: "•"; position: absolute; left: 6px; color: var(--dim); }
+  pre.code {
+    background: #10141a; border: 1px solid var(--border); border-left: 3px solid #3a4250;
+    border-radius: 6px; padding: 10px 12px; margin: 0 0 14px; overflow-x: auto;
+    font: 13px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; color: #9aa4b2;
+    position: relative;
+  }
+  pre.code::after { content: "code — not spoken"; position: absolute; top: 4px; right: 8px;
+    font-size: 10px; color: #555e6b; font-family: inherit; }
+
+  .chunk { border-radius: 4px; cursor: pointer; transition: background .15s;
+           padding: 1px 2px; margin: -1px -2px; }
+  .chunk:hover { background: rgba(255,255,255,.05); }
+  .chunk.active { background: var(--chunk-bg); }
+  .chunk.played { color: var(--dim); }
+  .w { border-radius: 3px; }
+  .w.now { background: var(--word-bg); color: #fff; }
+
+  footer {
+    position: fixed; left: 0; right: 0; bottom: 0;
+    background: var(--panel); border-top: 1px solid var(--border);
+    padding: 10px 16px; display: flex; align-items: center; gap: 14px;
+  }
+  #playBtn {
+    width: 52px; height: 52px; border-radius: 50%; border: none; cursor: pointer;
+    background: var(--accent); color: #14100c; font-size: 22px; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: center;
+  }
+  #playBtn:hover { filter: brightness(1.1); }
+  .skip { background: none; border: 1px solid var(--border); color: var(--fg);
+          border-radius: 6px; width: 34px; height: 34px; cursor: pointer; font-size: 14px; }
+  #progWrap { flex: 1; }
+  #prog { height: 5px; background: var(--border); border-radius: 3px; overflow: hidden; }
+  #progFill { height: 100%; width: 0%; background: var(--accent); transition: width .2s linear; }
+  #status { font-size: 12px; color: var(--dim); margin-top: 5px; min-height: 15px; }
+  #pos { font-size: 12px; color: var(--dim); white-space: nowrap; }
+
+  #hist {
+    position: fixed; top: 0; right: -380px; width: 360px; max-width: 92vw; bottom: 0;
+    background: var(--panel); border-left: 1px solid var(--border); z-index: 20;
+    transition: right .2s; overflow-y: auto; padding: 14px;
+  }
+  #hist.open { right: 0; }
+  #hist h3 { font-size: 14px; color: var(--dim); margin-bottom: 10px; }
+  .hitem { padding: 9px 10px; border: 1px solid var(--border); border-radius: 8px;
+           margin-bottom: 8px; cursor: pointer; }
+  .hitem:hover { border-color: var(--accent); }
+  .hitem .top { font-size: 12px; color: var(--accent); margin-bottom: 3px; }
+  .hitem .pv { font-size: 13px; color: var(--fg); }
+  .hitem.cur { border-color: var(--accent); background: var(--chunk-bg); }
+
+  #modal { position: fixed; inset: 0; background: rgba(0,0,0,.55); z-index: 40;
+           display: none; align-items: center; justify-content: center; }
+  #modal.open { display: flex; }
+  #modal .card { background: var(--panel); border: 1px solid var(--border);
+                 border-radius: 10px; padding: 20px; width: 420px; max-width: 92vw; }
+  #modal h3 { font-size: 15px; margin-bottom: 12px; }
+  #modal input { width: 100%; background: var(--bg); border: 1px solid var(--border);
+                 color: var(--fg); border-radius: 6px; padding: 8px 10px; font-size: 14px; }
+  #modal .hint { font-size: 12px; color: var(--dim); margin: 8px 0 14px; }
+  #modal .row { display: flex; gap: 8px; justify-content: flex-end; }
+  #modal button { background: var(--bg); color: var(--fg); border: 1px solid var(--border);
+                  border-radius: 6px; padding: 6px 14px; cursor: pointer; font-size: 13px; }
+  #modal button.primary { background: var(--accent); color: #14100c; border: none; }
+  #keyMsg { font-size: 12px; margin-top: 8px; min-height: 15px; }
+  #keyMsg.err { color: #ff9c9c; } #keyMsg.ok { color: #3fb950; }
+  @media (max-width: 640px) { header { gap: 8px; } main { padding: 18px 14px 140px; } }
+</style>
+</head>
+<body>
+<header>
+  <span class="brand">🔊 Claude Speaker<span id="dot"></span></span>
+  <span id="meta">waiting for a response…</span>
+  <label class="tog"><input type="checkbox" id="autoplay"> autoplay</label>
+  <select id="speed" title="speed">
+    <option value="0.9">0.9×</option><option value="1" selected>1×</option>
+    <option value="1.15">1.15×</option><option value="1.3">1.3×</option>
+    <option value="1.5">1.5×</option><option value="1.75">1.75×</option>
+  </select>
+  <select id="voice" title="voice"></select>
+  <button class="hbtn" id="histBtn">history</button>
+  <button class="hbtn" id="setBtn" title="settings">⚙</button>
+</header>
+<div id="modal">
+  <div class="card">
+    <h3>Settings</h3>
+    <label for="keyInput" style="font-size:13px;color:var(--dim)">Gemini API key</label>
+    <input type="password" id="keyInput" placeholder="AIza…" autocomplete="off">
+    <div class="hint">Get one free at <b>aistudio.google.com</b> → “Get API key”.
+      It's stored server-side in <code>speaker/.env</code>, applied immediately,
+      and kept across restarts.</div>
+    <div id="keyMsg"></div>
+    <div class="row">
+      <button id="keyCancel">Cancel</button>
+      <button class="primary" id="keySave">Save key</button>
+    </div>
+  </div>
+</div>
+<div id="banner"></div>
+<div id="wrap"><main>
+  <div id="empty">No response yet — it appears here the moment Claude finishes a reply in any project.</div>
+  <div id="text"></div>
+</main></div>
+<aside id="hist"><h3>Recent responses</h3><div id="histList"></div></aside>
+<footer>
+  <button class="skip" id="prevBtn" title="previous sentence (←)">⏮</button>
+  <button id="playBtn" title="play/pause (space)">▶</button>
+  <button class="skip" id="nextBtn" title="next sentence (→)">⏭</button>
+  <div id="progWrap">
+    <div id="prog"><div id="progFill"></div></div>
+    <div id="status"></div>
+  </div>
+  <span id="pos"></span>
+</footer>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const VOICES = ["Kore","Zephyr","Puck","Charon","Fenrir","Leda","Orus","Aoede",
+                "Enceladus","Achird","Sadaltager","Vindemiatrix"];
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+const state = {
+  record: null, chunks: [],      // chunks: [{id, text, el, words:[el], bounds:[t0..]}]
+  cur: -1, playing: false, paused: false,
+  audioCache: new Map(), cacheOrder: [],
+  rafId: null,
+};
+const player = new Audio();
+player.preservesPitch = true;
+
+// ---- settings (persisted) ----
+const settings = {
+  get autoplay() { return localStorage.spk_autoplay === "1"; },
+  set autoplay(v) { localStorage.spk_autoplay = v ? "1" : "0"; },
+  get speed() { return parseFloat(localStorage.spk_speed || "1"); },
+  set speed(v) { localStorage.spk_speed = v; },
+  get voice() { return localStorage.spk_voice || ""; },
+  set voice(v) { localStorage.spk_voice = v; },
+};
+VOICES.forEach(v => {
+  const o = document.createElement("option"); o.value = o.textContent = v;
+  $("voice").appendChild(o);
+});
+$("autoplay").checked = settings.autoplay;
+$("speed").value = String(settings.speed);
+$("autoplay").onchange = () => settings.autoplay = $("autoplay").checked;
+$("speed").onchange = () => { settings.speed = $("speed").value;
+                              player.playbackRate = parseFloat($("speed").value); };
+$("voice").onchange = () => settings.voice = $("voice").value;
+
+// ---- banner / status ----
+let bannerAction = null;
+function banner(msg, action, isError) {
+  const b = $("banner");
+  b.textContent = msg; b.className = "show" + (isError ? " error" : "");
+  bannerAction = action || null;
+}
+function clearBanner() { $("banner").className = ""; bannerAction = null; }
+$("banner").onclick = () => { if (bannerAction) { const a = bannerAction; clearBanner(); a(); } };
+const setStatus = m => $("status").textContent = m || "";
+
+// ---- render ----
+function esc(s) { const d = document.createElement("div"); d.textContent = s; return d.innerHTML; }
+
+function render(record) {
+  stop();
+  state.record = record; state.chunks = []; state.cur = -1;
+  $("empty").style.display = "none";
+  const root = $("text"); root.innerHTML = "";
+  for (const it of record.items) {
+    if (it.t === "code") {
+      const pre = document.createElement("pre"); pre.className = "code";
+      pre.textContent = it.text; root.appendChild(pre);
+      continue;
+    }
+    let holder;
+    if (it.nb || !root.lastElementChild || root.lastElementChild.tagName === "PRE") {
+      holder = document.createElement("div");
+      holder.className = "blk " + it.style;
+      root.appendChild(holder);
+    } else {
+      holder = root.lastElementChild;
+      holder.appendChild(document.createTextNode(" "));
+    }
+    const span = document.createElement("span");
+    span.className = "chunk"; span.dataset.cid = it.id;
+    const words = [];
+    it.text.split(/\s+/).forEach((w, i, arr) => {
+      const ws = document.createElement("span"); ws.className = "w"; ws.textContent = w;
+      span.appendChild(ws); words.push(ws);
+      if (i < arr.length - 1) span.appendChild(document.createTextNode(" "));
+    });
+    span.onclick = () => playFrom(chunkIndexById(it.id));
+    holder.appendChild(span);
+    // proportional word timing weights
+    let tot = 0;
+    const cum = words.map(ws => (tot += ws.textContent.length + 1, tot));
+    state.chunks.push({ id: it.id, text: it.text, el: span, words, cum, tot });
+  }
+  updateMeta(); updatePos(); updatePlayBtn(); markCurrentHistory();
+}
+
+function chunkIndexById(id) { return state.chunks.findIndex(c => c.id === id); }
+
+function updateMeta() {
+  const r = state.record;
+  if (!r) return;
+  let age = "";
+  if (r.ts) {
+    const s = Math.max(0, (Date.now() - Date.parse(r.ts)) / 1000);
+    age = s < 60 ? `${s | 0}s ago` : s < 3600 ? `${(s / 60) | 0}m ago` : `${(s / 3600) | 0}h ago`;
+  }
+  $("meta").textContent = `${r.project} · ${r.session} · ${age}`;
+}
+setInterval(updateMeta, 5000);
+
+function updatePos() {
+  $("pos").textContent = state.chunks.length
+    ? `${Math.max(1, state.cur + 1)}/${state.chunks.length}` : "";
+}
+function updatePlayBtn() {
+  $("playBtn").textContent = (state.playing && !state.paused) ? "❚❚" : "▶";
+}
+
+// ---- audio fetch (with retry on rate limits) ----
+function cacheKey(cid) { return state.record.id + "|" + cid + "|" + $("voice").value; }
+
+function fetchChunk(idx) {
+  if (idx < 0 || idx >= state.chunks.length) return null;
+  const chunk = state.chunks[idx];
+  const key = cacheKey(chunk.id);
+  if (state.audioCache.has(key)) return state.audioCache.get(key);
+  const p = (async () => {
+    for (let t = 0; t < 5; t++) {
+      let r;
+      try {
+        r = await fetch("/tts", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ rid: state.record.id, cid: chunk.id, voice: $("voice").value }),
+        });
+      } catch (e) { throw new Error("server unreachable"); }
+      if (r.ok) return URL.createObjectURL(await r.blob());
+      let msg = "TTS error " + r.status;
+      try { msg = (await r.json()).error || msg; } catch (e) {}
+      if (r.status === 429 || r.status >= 500) {
+        setStatus(`rate-limited/slow, retrying (${t + 1})…`);
+        await sleep(2200 * (t + 1));
+        continue;
+      }
+      throw new Error(msg);
+    }
+    throw new Error("TTS: gave up after retries");
+  })();
+  state.audioCache.set(key, p);
+  state.cacheOrder.push(key);
+  if (state.cacheOrder.length > 80) {
+    const old = state.cacheOrder.shift();
+    const oldP = state.audioCache.get(old);
+    state.audioCache.delete(old);
+    if (oldP) oldP.then(u => URL.revokeObjectURL(u)).catch(() => {});
+  }
+  p.catch(() => { state.audioCache.delete(key); });
+  return p;
+}
+
+// ---- playback ----
+let playSeq = 0;   // invalidates in-flight advances when playback is restarted
+
+async function playFrom(idx) {
+  if (!state.record || !state.chunks.length) return;
+  const seq = ++playSeq;
+  player.pause();
+  stopCursor();
+  state.playing = true; state.paused = false;
+  clearBanner(); updatePlayBtn();
+  state.chunks.forEach((c, i) => c.el.classList.toggle("played", i < idx));
+  advance(idx, seq);
+}
+
+async function advance(idx, seq) {
+  if (seq !== playSeq) return;
+  if (idx >= state.chunks.length) { finish(); return; }
+  state.cur = idx; updatePos(); highlight(idx);
+  setStatus("synthesizing…");
+  let url;
+  try { url = await fetchChunk(idx); }
+  catch (e) {
+    if (seq !== playSeq) return;
+    setStatus("");
+    banner("⚠ " + e.message, null, true);
+    state.playing = false; updatePlayBtn();
+    return;
+  }
+  if (seq !== playSeq) return;
+  if (idx + 1 < state.chunks.length) fetchChunk(idx + 1).catch(() => {});
+  player.src = url;
+  player.playbackRate = parseFloat($("speed").value);
+  player.onended = () => {
+    state.chunks[idx].el.classList.add("played");
+    advance(idx + 1, seq);
+  };
+  try { await player.play(); }
+  catch (e) {
+    if (seq !== playSeq) return;
+    setStatus("");
+    banner("🔇 Browser blocked audio — click here or press ▶ once", () => playFrom(idx));
+    state.playing = false; updatePlayBtn();
+    return;
+  }
+  setStatus("");
+  startCursor(idx);
+}
+
+function pause() { state.paused = true; player.pause(); updatePlayBtn(); }
+function resume() { state.paused = false; player.play().catch(() => {}); updatePlayBtn(); }
+function stop() {
+  playSeq++;
+  player.pause(); player.removeAttribute("src");
+  state.playing = false; state.paused = false;
+  stopCursor(); clearHighlights(); updatePlayBtn();
+}
+function finish() {
+  state.playing = false; state.paused = false; state.cur = -1;
+  stopCursor(); clearHighlights(); updatePlayBtn(); updatePos();
+  setStatus("done");
+}
+
+$("playBtn").onclick = () => {
+  if (state.playing && !state.paused) pause();
+  else if (state.playing && state.paused) resume();
+  else playFrom(state.cur >= 0 && state.cur < state.chunks.length ? state.cur : 0);
+};
+$("prevBtn").onclick = () => { if (state.cur > 0) playFrom(state.cur - 1); };
+$("nextBtn").onclick = () => { if (state.cur < state.chunks.length - 1) playFrom(state.cur + 1); };
+document.addEventListener("keydown", e => {
+  if (["SELECT", "INPUT", "TEXTAREA"].includes(document.activeElement.tagName)) return;
+  if (e.code === "Space") { e.preventDefault(); $("playBtn").onclick(); }
+  if (e.code === "ArrowLeft") $("prevBtn").onclick();
+  if (e.code === "ArrowRight") $("nextBtn").onclick();
+});
+
+// ---- cursor ----
+function clearHighlights() {
+  document.querySelectorAll(".chunk.active").forEach(el => el.classList.remove("active"));
+  document.querySelectorAll(".w.now").forEach(el => el.classList.remove("now"));
+}
+function highlight(idx) {
+  clearHighlights();
+  const c = state.chunks[idx];
+  if (!c) return;
+  c.el.classList.add("active");
+  c.el.scrollIntoView({ behavior: "smooth", block: "center" });
+}
+let curWordEl = null;
+function startCursor(idx) {
+  stopCursor();
+  const c = state.chunks[idx];
+  const tick = () => {
+    if (!state.playing || state.cur !== idx) return;
+    const dur = player.duration;
+    if (dur && isFinite(dur)) {
+      const frac = Math.min(0.999, player.currentTime / dur);
+      const target = frac * c.tot;
+      let wi = c.cum.findIndex(v => v >= target);
+      if (wi < 0) wi = c.words.length - 1;
+      const el = c.words[wi];
+      if (el !== curWordEl) {
+        if (curWordEl) curWordEl.classList.remove("now");
+        el.classList.add("now"); curWordEl = el;
+      }
+      // overall progress: finished chunks + fraction of current, by char weight
+      const totals = state.chunks.map(ch => ch.tot);
+      const done = totals.slice(0, idx).reduce((a, b) => a + b, 0) + frac * c.tot;
+      const all = totals.reduce((a, b) => a + b, 0);
+      $("progFill").style.width = (100 * done / all).toFixed(1) + "%";
+    }
+    state.rafId = requestAnimationFrame(tick);
+  };
+  state.rafId = requestAnimationFrame(tick);
+}
+function stopCursor() {
+  if (state.rafId) cancelAnimationFrame(state.rafId);
+  state.rafId = null;
+  if (curWordEl) { curWordEl.classList.remove("now"); curWordEl = null; }
+}
+
+// ---- history ----
+$("histBtn").onclick = async () => {
+  const h = $("hist");
+  if (h.classList.contains("open")) { h.classList.remove("open"); return; }
+  const list = (await (await fetch("/history")).json()).history.reverse();
+  const box = $("histList"); box.innerHTML = "";
+  for (const r of list) {
+    const d = document.createElement("div");
+    d.className = "hitem"; d.dataset.rid = r.id;
+    const when = r.ts ? new Date(r.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+    d.innerHTML = `<div class="top">${esc(r.project)} · ${esc(r.session)} · ${when}</div>
+                   <div class="pv">${esc(r.preview)}…</div>`;
+    d.onclick = async () => {
+      const rec = (await (await fetch("/record/" + encodeURIComponent(r.id))).json()).record;
+      if (rec) { render(rec); h.classList.remove("open"); }
+    };
+    box.appendChild(d);
+  }
+  markCurrentHistory();
+  h.classList.add("open");
+};
+document.addEventListener("click", e => {
+  const h = $("hist");
+  if (h.classList.contains("open") && !h.contains(e.target) && e.target.id !== "histBtn")
+    h.classList.remove("open");
+});
+function markCurrentHistory() {
+  document.querySelectorAll(".hitem").forEach(el =>
+    el.classList.toggle("cur", state.record && el.dataset.rid === state.record.id));
+}
+
+// ---- settings modal / API key ----
+let keyIsSet = false;
+function openSettings() {
+  $("keyInput").value = "";
+  $("keyInput").placeholder = keyIsSet ? "•••••••• (key is set — paste to replace)" : "AIza…";
+  $("keyMsg").textContent = ""; $("keyMsg").className = "";
+  $("modal").classList.add("open");
+  $("keyInput").focus();
+}
+$("setBtn").onclick = openSettings;
+$("keyCancel").onclick = () => $("modal").classList.remove("open");
+$("modal").onclick = e => { if (e.target.id === "modal") $("modal").classList.remove("open"); };
+$("keyInput").onkeydown = e => { if (e.key === "Enter") $("keySave").onclick(); };
+$("keySave").onclick = async () => {
+  const key = $("keyInput").value.trim();
+  const msg = $("keyMsg");
+  if (!key) { msg.textContent = "paste a key first"; msg.className = "err"; return; }
+  msg.textContent = "saving…"; msg.className = "";
+  try {
+    const r = await fetch("/config", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ api_key: key }),
+    });
+    const j = await r.json();
+    if (!r.ok) { msg.textContent = j.error || ("error " + r.status); msg.className = "err"; return; }
+    keyIsSet = true;
+    msg.textContent = j.warning || "✓ saved — TTS is ready";
+    msg.className = j.warning ? "err" : "ok";
+    clearBanner();
+    setTimeout(() => $("modal").classList.remove("open"), 900);
+  } catch (e) { msg.textContent = "server unreachable"; msg.className = "err"; }
+};
+
+// ---- live events ----
+function onNewResponse(record, isUpdate) {
+  const sameShown = state.record && state.record.id === record.id;
+  if (state.playing && !sameShown) {
+    if (settings.autoplay) { render(record); playFrom(0); }
+    else banner("🆕 New response — click to play", () => { render(record); playFrom(0); });
+    return;
+  }
+  if (state.playing && sameShown) return;  // extended while playing; let it finish
+  render(record);
+  if (settings.autoplay) playFrom(0);
+  else banner("New response loaded — press ▶ or space", () => playFrom(0));
+}
+
+function connect() {
+  const es = new EventSource("/events");
+  es.onopen = () => $("dot").className = "on";
+  es.onerror = () => $("dot").className = "err";
+  es.onmessage = e => {
+    const m = JSON.parse(e.data);
+    if (m.type === "hello") {
+      if (m.record && (!state.record || state.record.id !== m.record.id)) render(m.record);
+      return;
+    }
+    if (m.type === "response" && m.record) onNewResponse(m.record, m.update);
+  };
+}
+
+// ---- init ----
+(async () => {
+  try {
+    const h = await (await fetch("/health")).json();
+    $("voice").value = settings.voice || h.voice || "Kore";
+    if (!$("voice").value) $("voice").value = "Kore";
+    keyIsSet = h.key_set;
+    if (!h.key_set)
+      banner("⚠ No Gemini API key yet — click here to set it", openSettings, true);
+  } catch (e) {}
+  connect();
+})();
+</script>
+</body>
+</html>
