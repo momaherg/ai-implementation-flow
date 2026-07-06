@@ -1,97 +1,47 @@
-# 🔊 Claude Speaker
+# AI Implementation Flow
 
-Listen to your latest Claude Code response, read aloud by Gemini TTS, with a
-word-level cursor tracking the audio through the text.
+Tools for staying in the flow while an AI coding agent does the implementation.
 
-No `/copy`, no steps: a watcher tails `~/.claude/projects/**/*.jsonl` — the
-transcripts Claude Code writes for **every project and session** — and pushes
-each finished assistant response to an always-open browser tab. Turn on
-**autoplay** and new responses simply start speaking; or press **space** / click
-any sentence to start from there.
+When you work with agents like Claude Code, the bottleneck shifts: the agent
+writes the code, and *your* job becomes following its reasoning, reviewing its
+plans, and steering. These tools make that side of the loop faster and more
+pleasant — starting with your ears, later your eyes.
 
-- **Fast**: the first sentence is synthesized as a small chunk (one short API
-  call) and playback starts immediately while the rest of the message streams
-  in (2 parallel synth requests). All audio is cached in memory +
-  `~/.cache/claude-speaker`; replays are instant.
-- **Two progress layers**: the footer bar and the text itself show what you've
-  *read* (orange fill / dimmed sentences) and what's *loaded* (green underline
-  / green bar) — like a video buffer. Stopping the loading and pausing the
-  audio are separate controls.
-- **Browse everything**: the sidebar lists every project on the machine, its
-  sessions (titled by their summary or first prompt), and the full back-and-forth
-  of any session — your prompts, Claude's replies, and tool-call runs between
-  them. Press ▶ on any message, or click any sentence, to listen from there.
-- **Zero dependencies**: one Python stdlib file. Clone → run.
+## Components
 
-## Quick start (any machine)
+### 🔊 [`speaker/`](speaker/) — listen to your coding agent
 
-```bash
-git clone <this-repo> speaker && cd speaker
-cp .env.example .env        # put your GEMINI_API_KEY in it (aistudio.google.com)
-./start.sh
-```
+A zero-dependency web app that watches Claude Code's transcripts (every
+project, every session on the machine) and reads responses aloud with Gemini
+TTS the moment they finish — no copy-pasting, no exporting.
 
-## Hearing it over SSH
+- **Live mode**: keep a tab open; with autoplay on, each new response starts
+  speaking as soon as the agent finishes writing it.
+- **Browse mode**: explore all projects → sessions → the full back-and-forth
+  of any conversation (your prompts, the agent's replies, tool-call activity),
+  and play any message from any sentence.
+- **Reading cursor**: a word-level marker tracks the audio through the text,
+  synced against measured pauses in the synthesized audio. Sentences show two
+  progress indications — what you've heard and what's already synthesized.
+- **Streaming**: playback starts after one short TTS call for the first
+  sentence while the rest loads in parallel; everything is cached, replays
+  are instant. Markdown renders properly — including tables, spoken row by
+  row with their column names.
 
-Audio plays in **your local browser** — the remote box only serves the page and
-WAV bytes, so it needs no sound device. Two ways in:
+→ setup and docs in [`speaker/README.md`](speaker/README.md)
 
-1. **VS Code / Cursor remote-SSH**: nothing to do — the editor auto-forwards
-   port 8484 when the server starts. Open <http://localhost:8484> locally.
-2. **Plain SSH**: add a forward to your ssh command (or `~/.ssh/config`):
+### 👁 visual aids — *coming*
 
-   ```bash
-   ssh -p <ssh-port> -L 8484:127.0.0.1:8484 root@<host>
-   # then open http://localhost:8484 on your laptop
-   ```
+Visual companions for following an implementation as it happens: what the
+agent is touching, how the pieces connect, and where the work is going.
 
-   In `~/.ssh/config`, `LocalForward 8484 127.0.0.1:8484` makes it automatic.
+## Requirements at a glance
 
-The server binds `127.0.0.1` on purpose: nothing is exposed publicly and no
-token is needed. If you ever put it on a public port/tunnel, set
-`SPEAKER_TOKEN` in `.env` and open the page as `http://…/?token=<value>` once
-(it then sticks via cookie).
+- Claude Code writing transcripts locally (`~/.claude/projects/…` — the default)
+- Python 3.10+ (stdlib only, nothing to install)
+- A free Gemini API key from [aistudio.google.com](https://aistudio.google.com)
+  for the TTS
 
-## Vast.ai: run it as an always-on service
+## License
 
-```bash
-./install-vast-service.sh
-```
-
-This registers it with supervisor so it survives crashes and reboots and starts
-the moment the instance boots — clone the repo on a new box, run the installer
-once, done. Logs land in `/var/log/portal/speaker.log`.
-
-## Configuration
-
-All via `.env` next to `speaker.py` (see `.env.example`). Notable:
-
-| var | default | |
-|---|---|---|
-| `GEMINI_API_KEY` | — | required for audio (also settable from the ⚙ dialog in the UI) |
-| `SPEAKER_TTS_MODEL` | `gemini-3.1-flash-tts-preview` | any Gemini TTS model (called via `generateContent` with audio response modality) |
-| `SPEAKER_VOICE` | `Zephyr` | default voice (page has a live dropdown) |
-| `SPEAKER_PORT` | `8484` | |
-| `SPEAKER_WARM` | `1` | pre-synthesize the first sentence of every new response while a tab is connected, so pressing play (or autoplay) is near-instant |
-| `SPEAKER_STYLE` | empty | style instruction prepended to TTS input, e.g. `Read briskly and clearly:` |
-
-## How it decides what to read
-
-Claude Code appends one JSONL line per API message. Messages that contain a
-`tool_use` block are interim narration ("Let me check that file…") and are
-skipped; a **text-only assistant message** is the response you actually read at
-the end of a turn, and that's what gets published. Subagent sidechains and
-synthetic error messages are ignored. Markdown is lightly stripped for speech;
-fenced code blocks are shown dimmed but not spoken.
-
-## UI cheatsheet
-
-| control | action |
-|---|---|
-| `space` / ▶ | play / pause the **audio** (loading keeps going) |
-| `✕ stop loading` chip | cancel background synthesis (audio keeps playing; `⟳ load all` resumes it) |
-| ⏹ | stop audio **and** loading |
-| `← / →` | previous / next sentence |
-| click a sentence | play that message from there |
-| click the progress bar | jump within the current message |
-| autoplay toggle | speak every new response as it arrives (Live view) |
+[MIT](LICENSE)
