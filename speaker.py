@@ -92,8 +92,48 @@ def _strip_inline_md(s):
     return s.replace("`", "")
 
 
+def _split_table_row(line):
+    s = line.strip().replace("\\|", "\x00")   # protect escaped pipes
+    if s.startswith("|"):
+        s = s[1:]
+    if s.endswith("|"):
+        s = s[:-1]
+    return [_strip_inline_md(c.strip()).replace("\x00", "|")
+            for c in s.split("|")]
+
+
+def _is_table_sep(line):
+    s = line.strip()
+    return "-" in s and bool(re.fullmatch(r"\|?[\s:|\-]+\|?", s))
+
+
+def _looks_like_row(line):
+    s = line.strip()
+    return s.startswith("|") or s.count("|") >= 2
+
+
+def _parse_table(lines):
+    """(header_cells_or_None, data_rows) from a run of markdown table lines."""
+    rows, sep_seen = [], False
+    for i, ln in enumerate(lines):
+        if _is_table_sep(ln):
+            if i <= 1:
+                sep_seen = True
+            continue
+        rows.append(_split_table_row(ln))
+    if not rows or (not sep_seen and len(rows) < 2):
+        return None
+    ncols = max(len(r) for r in rows)
+    if ncols < 2:
+        return None
+    rows = [r + [""] * (ncols - len(r)) for r in rows]
+    header = rows[0] if sep_seen and len(rows) > 1 else None
+    return header, (rows[1:] if header else rows)
+
+
 def _block_units(block):
-    """Split a prose block into (style, text) units: paragraphs, headings, bullets."""
+    """Split a prose block into (style, payload) units: paragraphs, headings,
+    bullets, and tables (payload = (header, rows))."""
     units, cur = [], []
 
     def flush():
@@ -101,29 +141,43 @@ def _block_units(block):
             units.append(("p", " ".join(cur)))
             cur.clear()
 
-    for line in block.split("\n"):
-        s = re.sub(r"^>\s?", "", line.strip())
+    lines = [re.sub(r"^>\s?", "", ln.strip()) for ln in block.split("\n")]
+    i = 0
+    while i < len(lines):
+        s = lines[i]
         if not s:
+            i += 1
+            continue
+        if _looks_like_row(s) or _is_table_sep(s):
+            run = []
+            while i < len(lines) and lines[i] and \
+                    (_looks_like_row(lines[i]) or _is_table_sep(lines[i])):
+                run.append(lines[i])
+                i += 1
+            table = _parse_table(run)
+            if table:
+                flush()
+                units.append(("table", table))
+            else:   # pipes in prose, or a stray separator — keep the prose
+                cur.extend(ln for ln in run if not _is_table_sep(ln))
             continue
         m = re.match(r"^(#{1,6})\s+(.*)", s)
         if m:
             flush()
             units.append(("h", m.group(2)))
+            i += 1
             continue
         m = re.match(r"^([-*+]|\d{1,3}[.)])\s+(.*)", s)
         if m:
             flush()
             units.append(("li", m.group(2)))
+            i += 1
             continue
-        if re.match(r"^[|\s:\-–—]+$", s):   # table separators, horizontal rules
-            continue
-        if s.startswith("|"):
-            flush()
-            cells = [c.strip() for c in s.strip("|").split("|") if c.strip()]
-            if cells:
-                units.append(("li", ", ".join(cells)))
+        if re.match(r"^[\s:\-–—_*]+$", s):   # horizontal rules
+            i += 1
             continue
         cur.append(s)
+        i += 1
     flush()
     return units
 
@@ -154,8 +208,29 @@ def prepare(text):
         for block in re.split(r"\n\s*\n", part):
             if not block.strip():
                 continue
-            for style, unit_text in _block_units(block):
-                unit_text = _strip_inline_md(unit_text).strip()
+            for style, unit in _block_units(block):
+                if style == "table":
+                    header, rows = unit
+                    if header:
+                        hdr = [h for h in header if h]
+                        items.append({"t": "chunk", "id": cid, "style": "th",
+                                      "text": "Table with columns: "
+                                              + ", ".join(hdr) + ".",
+                                      "cells": header, "nb": True})
+                        cid += 1
+                    for row in rows:
+                        if header:
+                            pairs = [(f"{h}: {c}" if h else c)
+                                     for h, c in zip(header, row) if c]
+                            spoken = ". ".join(pairs)
+                        else:
+                            spoken = ", ".join(c for c in row if c)
+                        items.append({"t": "chunk", "id": cid, "style": "tr",
+                                      "text": (spoken or "empty row") + ".",
+                                      "cells": row, "nb": False})
+                        cid += 1
+                    continue
+                unit_text = _strip_inline_md(unit).strip()
                 if not unit_text:
                     continue
                 cur, nb = "", True

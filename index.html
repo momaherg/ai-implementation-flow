@@ -161,6 +161,20 @@
   }
   pre.code::after { content: "code · not spoken"; position: absolute; top: 3px;
     right: 8px; font-size: 9.5px; color: #465067; }
+  .twrap { overflow-x: auto; margin: 0 0 14px; }
+  table.mdtable { border-collapse: collapse; font-size: 13.5px; }
+  .mdtable th, .mdtable td { border: 1px solid var(--border); padding: 5px 11px;
+                             text-align: left; vertical-align: top; }
+  .mdtable th { background: var(--card2); font-weight: 600; }
+  .mdtable tr.chunk { cursor: pointer; }
+  .mdtable tr.chunk:hover td, .mdtable tr.chunk:hover th {
+    background: rgba(255,255,255,.04); }
+  .mdtable tr.playing td, .mdtable tr.playing th { background: var(--accent-soft); }
+  .mdtable tr.played td { color: var(--faint); }
+  .mdtable tr.ready td, .mdtable tr.ready th {
+    border-bottom-color: rgba(158,206,106,.45); }
+  .mdtable tr.failed td { border-bottom-color: var(--red); }
+
   .chunk { border-radius: 4px; cursor: pointer; padding: 1px 2px; margin: -1px -2px;
            transition: background .15s, color .2s;
            border-bottom: 1px dotted transparent; }
@@ -380,20 +394,44 @@ function renderItems(root, rec) {
   // Builds the readable text; returns chunk objects. Word spans are created
   // lazily (ensureWords) so huge conversations stay light.
   const chunks = [];
-  let holder = null;
+  let holder = null, tbody = null;
   for (const it of rec.items) {
     if (it.t === "code") {
       const pre = document.createElement("pre");
       pre.className = "code"; pre.textContent = it.text;
-      root.appendChild(pre); holder = null;
+      root.appendChild(pre); holder = null; tbody = null;
       continue;
     }
     if (it.t === "note") {   // e.g. "⚙ 3 tool calls" inside a merged turn
       const d = document.createElement("div");
       d.className = "mnote"; d.textContent = it.text;
-      root.appendChild(d); holder = null;
+      root.appendChild(d); holder = null; tbody = null;
       continue;
     }
+    if (it.style === "th" || it.style === "tr") {   // markdown table rows
+      holder = null;
+      if (!tbody || it.style === "th") {
+        const wrap = document.createElement("div"); wrap.className = "twrap";
+        const table = document.createElement("table"); table.className = "mdtable";
+        tbody = document.createElement("tbody");
+        table.appendChild(tbody); wrap.appendChild(table); root.appendChild(wrap);
+      }
+      const tr = document.createElement("tr");
+      tr.className = "chunk";
+      for (const cell of (it.cells || [])) {
+        const td = document.createElement(it.style === "th" ? "th" : "td");
+        td.textContent = cell; tr.appendChild(td);
+      }
+      tbody.appendChild(tr);
+      if (urlCache.has(rec.id + "|" + it.id + "|" + $("voice").value))
+        tr.classList.add("ready");
+      const chunk = { id: it.id, text: it.text, el: tr, words: null,
+                      noWords: true, cum: null, tot: 0 };
+      chunks.push(chunk);
+      tr.onclick = () => activateRecord(rec.id, chunks, chunks.indexOf(chunk), rec._label);
+      continue;
+    }
+    tbody = null;
     if (it.nb || !holder) {
       holder = document.createElement("div");
       holder.className = "blk " + it.style;
@@ -437,6 +475,10 @@ function wordInfo(w) {
 }
 
 function ensureWords(chunk) {
+  if (chunk.noWords) {   // table rows highlight as a whole — no word spans
+    chunk.words = []; chunk.cum = []; chunk.tot = 1;
+    return;
+  }
   if (chunk.words) return;
   const frag = document.createDocumentFragment(), words = [];
   chunk.text.split(/\s+/).forEach((w, i, arr) => {
@@ -997,25 +1039,27 @@ function startCursor(idx, seq) {
   const tick = () => {
     if (seq !== player.seq || player.cur !== idx) return;
     const c = player.chunks[idx];
-    if (c && c.words && c.words.length && audio.duration && isFinite(audio.duration)) {
+    if (c && audio.duration && isFinite(audio.duration)) {
       const t = audio.currentTime;
-      let wi;
-      if (c.tl) {
-        // measured timeline: last word whose start has passed
-        wi = Math.min(c.lastWi || 0, c.tl.length - 1);
-        if (c.tl[wi][0] > t) wi = 0;
-        while (wi + 1 < c.tl.length && c.tl[wi + 1][0] <= t) wi++;
-        c.lastWi = wi;
-      } else {
-        // fallback: proportional by characters
-        const target = Math.min(0.999, t / audio.duration) * c.tot;
-        wi = c.cum.findIndex(v => v >= target);
-        if (wi < 0) wi = c.words.length - 1;
-      }
-      const el = c.words[wi];
-      if (el !== curWordEl) {
-        if (curWordEl) curWordEl.classList.remove("now");
-        el.classList.add("now"); curWordEl = el;
+      if (c.words && c.words.length) {
+        let wi;
+        if (c.tl) {
+          // measured timeline: last word whose start has passed
+          wi = Math.min(c.lastWi || 0, c.tl.length - 1);
+          if (c.tl[wi][0] > t) wi = 0;
+          while (wi + 1 < c.tl.length && c.tl[wi + 1][0] <= t) wi++;
+          c.lastWi = wi;
+        } else {
+          // fallback: proportional by characters
+          const target = Math.min(0.999, t / audio.duration) * c.tot;
+          wi = c.cum.findIndex(v => v >= target);
+          if (wi < 0) wi = c.words.length - 1;
+        }
+        const el = c.words[wi];
+        if (el !== curWordEl) {
+          if (curWordEl) curWordEl.classList.remove("now");
+          el.classList.add("now"); curWordEl = el;
+        }
       }
       updateFill(Math.min(1, t / audio.duration));
     }
