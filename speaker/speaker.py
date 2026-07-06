@@ -58,6 +58,7 @@ CFG = {
     "model": os.environ.get("SPEAKER_TTS_MODEL", "gemini-3.1-flash-tts-preview"),
     "voice": os.environ.get("SPEAKER_VOICE", "Zephyr"),
     "api_key": os.environ.get("GEMINI_API_KEY", ""),
+    "openai_key": os.environ.get("OPENAI_API_KEY", ""),
     "token": os.environ.get("SPEAKER_TOKEN", ""),
     "warm": os.environ.get("SPEAKER_WARM", "1").lower() not in ("0", "false", ""),
     "pcm_rate": int(os.environ.get("SPEAKER_PCM_RATE", "24000")),
@@ -70,6 +71,36 @@ FIRST_CHUNK_CHARS = 200   # small first chunk => fast time-to-first-audio
 CHUNK_CHARS = 450
 HARD_SENTENCE_CAP = 700
 HISTORY_MAX = 50
+
+# Selectable TTS models. Prices are APPROXIMATE cost per minute of generated
+# audio, derived from provider list prices — edit as pricing changes.
+MODELS = [
+    {"id": "gemini-3.1-flash-tts-preview", "provider": "gemini",
+     "label": "Gemini 3.1 Flash TTS", "price": "~$0.015/min"},
+    {"id": "gemini-2.5-flash-preview-tts", "provider": "gemini",
+     "label": "Gemini 2.5 Flash TTS", "price": "~$0.015/min"},
+    {"id": "gemini-2.5-pro-preview-tts", "provider": "gemini",
+     "label": "Gemini 2.5 Pro TTS", "price": "~$0.03/min"},
+    {"id": "gpt-4o-mini-tts", "provider": "openai",
+     "label": "GPT-4o mini TTS", "price": "~$0.015/min"},
+    {"id": "tts-1", "provider": "openai",
+     "label": "OpenAI tts-1", "price": "~$0.015/min"},
+    {"id": "tts-1-hd", "provider": "openai",
+     "label": "OpenAI tts-1-hd", "price": "~$0.03/min"},
+]
+
+
+def model_info(mid):
+    return next((m for m in MODELS if m["id"] == mid), None)
+
+
+# a custom SPEAKER_TTS_MODEL from .env becomes selectable too
+if CFG["model"] and not model_info(CFG["model"]):
+    MODELS.insert(0, {
+        "id": CFG["model"],
+        "provider": "openai" if CFG["model"].startswith(("gpt", "tts"))
+                    else "gemini",
+        "label": CFG["model"], "price": "?"})
 
 
 # ------------------------------------------------- text -> speakable items ----
@@ -663,7 +694,7 @@ class Bus:
                     q.put_nowait(data)
                 except queue.Full:
                     pass
-            if clients and CFG["warm"] and CFG["api_key"]:
+            if clients and CFG["warm"] and provider_key(provider_of(CFG["model"])):
                 threading.Thread(target=self._warm, args=(record,),
                                  daemon=True).start()
 
@@ -671,7 +702,7 @@ class Bus:
         first = next((i for i in record["items"] if i["t"] == "chunk"), None)
         if first:
             try:
-                tts_cached(first["text"], CFG["voice"])
+                tts_cached(first["text"], CFG["voice"], CFG["model"])
             except Exception as e:
                 log(f"warm-synthesis failed: {e}")
 
@@ -898,11 +929,11 @@ def _find_inline_audio(payload):
     return ([best[0]] if best[0] else []), best[1]
 
 
-def _gemini_call(text, voice):
+def _gemini_call(text, voice, model):
     if CFG["style"]:
         text = CFG["style"].rstrip() + " " + text
     url = (f"https://generativelanguage.googleapis.com/v1beta/models/"
-           f"{CFG['model']}:generateContent")
+           f"{model}:generateContent")
     body = {
         "contents": [{"role": "user", "parts": [{"text": text}]}],
         "generationConfig": {
@@ -941,9 +972,50 @@ def _gemini_call(text, voice):
     return _pcm_to_wav(raw, rate, width=max(1, bits // 8))
 
 
-def tts_key(text, voice):
+def _openai_call(text, voice, model):
+    body = {"model": model, "voice": voice, "input": text,
+            "response_format": "wav"}
+    if CFG["style"] and model.startswith("gpt"):   # tts-1* reject instructions
+        body["instructions"] = CFG["style"]
+    req = urllib.request.Request(
+        "https://api.openai.com/v1/audio/speech",
+        data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json",
+                 "Authorization": f"Bearer {CFG['openai_key']}"})
+    try:
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            return resp.read()   # raw WAV bytes
+    except HTTPError as e:
+        detail = ""
+        try:
+            err = json.loads(e.read().decode("utf-8", "replace"))
+            detail = err.get("error", {}).get("message", "") or json.dumps(err)[:300]
+        except Exception:
+            pass
+        raise TTSError(f"OpenAI API {e.code}: {detail or e.reason}",
+                       status=e.code if e.code in (429, 400, 401, 403) else 502)
+    except URLError as e:
+        raise TTSError(f"cannot reach OpenAI API: {e.reason}", status=502)
+
+
+def provider_of(model):
+    info = model_info(model)
+    return info["provider"] if info else "gemini"
+
+
+def provider_key(provider):
+    return CFG["openai_key"] if provider == "openai" else CFG["api_key"]
+
+
+def _synthesize(text, voice, model):
+    if provider_of(model) == "openai":
+        return _openai_call(text, voice, model)
+    return _gemini_call(text, voice, model)
+
+
+def tts_key(text, voice, model):
     return hashlib.sha256(
-        f"{CFG['model']}|{voice}|{CFG['style']}|{text}".encode()).hexdigest()
+        f"{model}|{voice}|{CFG['style']}|{text}".encode()).hexdigest()
 
 
 _timing_cache = OrderedDict()
@@ -959,11 +1031,20 @@ def analyze_wav(key, wav):
         hit = _timing_cache.get(key)
         if hit is not None:
             return hit
-    try:
-        rate = struct.unpack_from("<I", wav, 24)[0]
-        data = wav[44:]
+    try:   # locate fmt/data chunks properly — layouts differ across providers
+        fi = wav.index(b"fmt ", 12)
+        channels = struct.unpack_from("<H", wav, fi + 10)[0] or 1
+        rate = struct.unpack_from("<I", wav, fi + 12)[0]
+        bits = struct.unpack_from("<H", wav, fi + 22)[0]
+        di = wav.index(b"data", fi)
+        size = struct.unpack_from("<I", wav, di + 4)[0]
+        data = wav[di + 8: di + 8 + size] if size else wav[di + 8:]
+        if bits != 16:
+            return None
         samples = array.array("h")
         samples.frombytes(data[: len(data) - (len(data) % 2)])
+        if channels > 1:
+            samples = samples[::channels]   # left channel is enough
     except (struct.error, ValueError):
         return None
     if not rate or len(samples) < rate // 10:
@@ -998,8 +1079,8 @@ def analyze_wav(key, wav):
     return timing
 
 
-def tts_cached(text, voice):
-    key = tts_key(text, voice)
+def tts_cached(text, voice, model):
+    key = tts_key(text, voice, model)
     with _tts_lock:
         wav = _tts_mem.get(key)
     if wav:
@@ -1025,7 +1106,7 @@ def tts_cached(text, voice):
             return wav
         raise TTSError("synthesis failed in concurrent request", status=502)
     try:
-        wav = _gemini_call(text, voice)
+        wav = _synthesize(text, voice, model)
         with _tts_lock:
             _tts_mem[key] = wav
             if len(_tts_mem) > 400:
@@ -1136,7 +1217,10 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/health":
                 return self._json({
                     "ok": True, "key_set": bool(CFG["api_key"]),
+                    "keys": {"gemini": bool(CFG["api_key"]),
+                             "openai": bool(CFG["openai_key"])},
                     "model": CFG["model"], "voice": CFG["voice"],
+                    "models": MODELS,
                     "files_watched": self.server.watcher.n_files,
                     "history": len(self.bus.history),
                 })
@@ -1194,10 +1278,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._config(req)
         if path != "/tts":
             return self._json({"error": "not found"}, 404)
-        if not CFG["api_key"]:
+        model = req.get("model") or CFG["model"]
+        info = model_info(model)
+        if not info:
+            return self._json({"error": f"unknown model {model!r}"}, 400)
+        if not provider_key(info["provider"]):
+            name = "OPENAI_API_KEY" if info["provider"] == "openai" \
+                else "GEMINI_API_KEY"
             return self._json(
-                {"error": "GEMINI_API_KEY is not set — add it to "
-                          f"{SCRIPT_DIR / '.env'} and restart"}, 503)
+                {"error": f"{name} is not set — add it in ⚙ settings"}, 503)
         voice = req.get("voice") or CFG["voice"]
         if not re.fullmatch(r"[A-Za-z][A-Za-z0-9 _-]{0,40}", voice):
             return self._json({"error": "invalid voice"}, 400)
@@ -1209,14 +1298,14 @@ class Handler(BaseHTTPRequestHandler):
         if not chunk:
             return self._json({"error": "unknown chunk id"}, 404)
         try:
-            wav = tts_cached(chunk["text"], voice)
+            wav = tts_cached(chunk["text"], voice, model)
         except TTSError as e:
             return self._json({"error": str(e)}, e.status)
         except Exception as e:
             return self._json({"error": f"TTS failed: {e}"}, 502)
         extra = {"Cache-Control": "no-store"}
         try:
-            timing = analyze_wav(tts_key(chunk["text"], voice), wav)
+            timing = analyze_wav(tts_key(chunk["text"], voice, model), wav)
             if timing:
                 extra["X-Timing"] = json.dumps(timing, separators=(",", ":"))
         except Exception:
@@ -1227,17 +1316,35 @@ class Handler(BaseHTTPRequestHandler):
             pass
 
     def _config(self, req):
-        key = (req.get("api_key") or "").strip()
-        if not re.fullmatch(r"[A-Za-z0-9_.\-]{20,200}", key):
-            return self._json({"error": "that doesn't look like an API key"}, 400)
-        CFG["api_key"] = key
-        try:
-            persist_env_var("GEMINI_API_KEY", key)
-        except OSError as e:
-            return self._json({"ok": True, "key_set": True, "persisted": False,
-                               "warning": f"key active but not saved to .env: {e}"})
-        log("GEMINI_API_KEY updated via UI and saved to .env")
-        return self._json({"ok": True, "key_set": True, "persisted": True})
+        updates = []   # (env_name, cfg_key, value)
+        gem = (req.get("api_key") or "").strip()
+        oai = (req.get("openai_api_key") or "").strip()
+        if gem:
+            if not re.fullmatch(r"[A-Za-z0-9_.\-]{20,200}", gem):
+                return self._json(
+                    {"error": "that doesn't look like a Gemini API key"}, 400)
+            updates.append(("GEMINI_API_KEY", "api_key", gem))
+        if oai:
+            if not re.fullmatch(r"[A-Za-z0-9_.\-]{20,300}", oai):
+                return self._json(
+                    {"error": "that doesn't look like an OpenAI API key"}, 400)
+            updates.append(("OPENAI_API_KEY", "openai_key", oai))
+        if not updates:
+            return self._json({"error": "no key provided"}, 400)
+        warning = ""
+        for env_name, cfg_key, value in updates:
+            CFG[cfg_key] = value
+            try:
+                persist_env_var(env_name, value)
+                log(f"{env_name} updated via UI and saved to .env")
+            except OSError as e:
+                warning = f"key active but not saved to .env: {e}"
+        resp = {"ok": True,
+                "keys": {"gemini": bool(CFG["api_key"]),
+                         "openai": bool(CFG["openai_key"])}}
+        if warning:
+            resp["warning"] = warning
+        return self._json(resp)
 
     def _sse(self):
         q = self.bus.add_client()

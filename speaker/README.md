@@ -71,9 +71,10 @@ All via `.env` next to `speaker.py` (see `.env.example`). Notable:
 
 | var | default | |
 |---|---|---|
-| `GEMINI_API_KEY` | — | required for audio (also settable from the ⚙ dialog in the UI) |
-| `SPEAKER_TTS_MODEL` | `gemini-3.1-flash-tts-preview` | any Gemini TTS model (called via `generateContent` with audio response modality) |
-| `SPEAKER_VOICE` | `Zephyr` | default voice (page has a live dropdown) |
+| `GEMINI_API_KEY` | — | for the Gemini TTS models (also settable from the ⚙ dialog) |
+| `OPENAI_API_KEY` | — | for GPT-4o mini TTS / tts-1 / tts-1-hd (also settable from ⚙) |
+| `SPEAKER_TTS_MODEL` | `gemini-3.1-flash-tts-preview` | default model; the header dropdown lists all supported models **with approximate prices** (edit the `MODELS` table in `speaker.py` as pricing changes) |
+| `SPEAKER_VOICE` | `Zephyr` | default voice (per-provider voice dropdown in the page) |
 | `SPEAKER_PORT` | `8484` | |
 | `SPEAKER_WARM` | `1` | pre-synthesize the first sentence of every new response while a tab is connected, so pressing play (or autoplay) is near-instant |
 | `SPEAKER_STYLE` | empty | style instruction prepended to TTS input, e.g. `Read briskly and clearly:` |
